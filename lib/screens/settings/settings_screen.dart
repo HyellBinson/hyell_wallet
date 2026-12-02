@@ -5,9 +5,94 @@ import 'package:hyell_wallet/screens/auth/change_pin_screen.dart';
 import 'package:hyell_wallet/screens/auth/biometric_screen.dart';
 import 'package:hyell_wallet/screens/auth/change_login_pin_screen.dart';
 import 'package:hyell_wallet/screens/settings/appearance_screen.dart';
+import 'package:hyell_wallet/screens/about/about_hyell_screen.dart';
+import 'package:hyell_wallet/screens/legal/terms_privacy_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  void _showLanguageDialog(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: theme.colorScheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            'Select Language',
+            style: TextStyle(
+              color: theme.colorScheme.onSurface,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.primary.withOpacity(0.35),
+                  ),
+                ),
+                child: ListTile(
+                  leading: const Icon(Icons.language, color: AppColors.primary),
+                  title: Text(
+                    'English',
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.check_circle,
+                    color: AppColors.primary,
+                  ),
+                  subtitle: Text(
+                    'Default language',
+                    style: TextStyle(
+                      color: isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'More languages will be available in future updates.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text(
+                'Done',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -15,7 +100,6 @@ class SettingsScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-
       appBar: AppBar(
         title: Text(
           'Settings',
@@ -28,27 +112,11 @@ class SettingsScreen extends StatelessWidget {
         elevation: 0,
         iconTheme: IconThemeData(color: theme.colorScheme.onSurface),
       ),
-
       body: SafeArea(
         child: SingleChildScrollView(
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-                  child: Text(
-                    'Security',
-                    style: TextStyle(
-                      color: theme.brightness == Brightness.dark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
+              _sectionTitle(context, 'Security'),
 
               _settingsItem(
                 context: context,
@@ -59,7 +127,7 @@ class SettingsScreen extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const ChangeLoginPinScreen(),
+                      builder: (_) => const ChangeLoginPinScreen(),
                     ),
                   );
                 },
@@ -73,9 +141,7 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (context) => const ChangePinScreen(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const ChangePinScreen()),
                   );
                 },
               ),
@@ -88,28 +154,13 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (context) => const BiometricScreen(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const BiometricScreen()),
                   );
                 },
               ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 10),
-                  child: Text(
-                    'Notifications',
-                    style: TextStyle(
-                      color: theme.brightness == Brightness.dark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
+
+              _sectionTitle(context, 'Notifications'),
+
               _settingsItem(
                 context: context,
                 icon: Icons.notifications_outlined,
@@ -119,34 +170,20 @@ class SettingsScreen extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const NotificationsSettingScreen(),
+                      builder: (_) => const NotificationsSettingScreen(),
                     ),
                   );
                 },
               ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(20, 28, 20, 10),
-                  child: Text(
-                    'Preferences',
-                    style: TextStyle(
-                      color: theme.brightness == Brightness.dark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
+
+              _sectionTitle(context, 'Preferences'),
 
               _settingsItem(
                 context: context,
                 icon: Icons.language_outlined,
                 title: 'Language',
-                subtitle: 'Choose your preferred language',
-                onTap: () {},
+                subtitle: 'English',
+                onTap: () => _showLanguageDialog(context),
               ),
 
               _settingsItem(
@@ -157,36 +194,24 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (context) => const AppearanceScreen(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const AppearanceScreen()),
                   );
                 },
               ),
 
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(20, 28, 20, 10),
-                  child: Text(
-                    'About',
-                    style: TextStyle(
-                      color: theme.brightness == Brightness.dark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
+              _sectionTitle(context, 'About'),
 
               _settingsItem(
                 context: context,
                 icon: Icons.info_outline,
                 title: 'About HYELL',
                 subtitle: 'Learn more about HYELL',
-                onTap: () {},
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AboutHyellScreen()),
+                  );
+                },
               ),
 
               _settingsItem(
@@ -194,9 +219,39 @@ class SettingsScreen extends StatelessWidget {
                 icon: Icons.description_outlined,
                 title: 'Terms & Privacy',
                 subtitle: 'Read HYELL terms and privacy policy',
-                onTap: () {},
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const TermsPrivacyScreen(),
+                    ),
+                  );
+                },
               ),
+
+              const SizedBox(height: 25),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTitle(BuildContext context, String title) {
+    final theme = Theme.of(context);
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 28, 20, 10),
+        child: Text(
+          title,
+          style: TextStyle(
+            color: theme.brightness == Brightness.dark
+                ? AppColors.textSecondaryDark
+                : AppColors.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
           ),
         ),
       ),

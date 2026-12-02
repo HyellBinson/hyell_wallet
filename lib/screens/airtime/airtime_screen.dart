@@ -4,6 +4,96 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'airtime_history_screen.dart';
 import '../../widgets/enter_pin_sheet.dart';
 
+import 'airtime_service.dart';
+import '../../services/auth_service.dart';
+import '../security/transaction_pin_setup_screen.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../home/widgets/marketing_campaign_banner.dart';
+import '../../widgets/hyell_loader.dart';
+import '../../services/transaction_service.dart';
+import '../../screens/transaction/transaction_result_screen.dart';
+
+String? detectNigerianAirtimeNetwork(String number) {
+  if (number.length != 11 || !RegExp(r'^0[0-9]{10}$').hasMatch(number)) {
+    return null;
+  }
+
+  if (number.startsWith('07025') || number.startsWith('07026')) {
+    return 'MTN';
+  }
+
+  if (number.startsWith('0702')) {
+    return null;
+  }
+
+  const networkPrefixes = {
+    'MTN': [
+      '0703',
+      '0704',
+      '0706',
+      '0707',
+      '0803',
+      '0806',
+      '0810',
+      '0813',
+      '0814',
+      '0816',
+      '0903',
+      '0906',
+      '0913',
+      '0916',
+    ],
+    'Airtel': [
+      '0701',
+      '0708',
+      '0802',
+      '0808',
+      '0812',
+      '0901',
+      '0902',
+      '0904',
+      '0907',
+      '0911',
+      '0912',
+    ],
+    'Glo': ['0705', '0805', '0807', '0811', '0815', '0905', '0915'],
+    'T2mobile': ['0809', '0817', '0818', '0908', '0909'],
+  };
+
+  final prefix = number.substring(0, 4);
+
+  for (final entry in networkPrefixes.entries) {
+    if (entry.value.contains(prefix)) {
+      return entry.key;
+    }
+  }
+
+  return null;
+}
+
+String? validateAirtimePhoneNumber(String number, String network) {
+  if (number.length != 11) {
+    return 'Phone number must contain exactly 11 digits.';
+  }
+
+  if (!number.startsWith('0')) {
+    return 'Enter a valid Nigerian phone number.';
+  }
+
+  final detectedNetwork = detectNigerianAirtimeNetwork(number);
+
+  if (detectedNetwork == null) {
+    return 'We could not identify this number’s network.';
+  }
+
+  if (detectedNetwork.toLowerCase() != network.toLowerCase()) {
+    return 'This number appears to belong to $detectedNetwork, not $network.';
+  }
+
+  return null;
+}
+
 class AirtimeScreen extends StatefulWidget {
   const AirtimeScreen({super.key});
 
@@ -14,8 +104,11 @@ class AirtimeScreen extends StatefulWidget {
 class _AirtimeScreenState extends State<AirtimeScreen> {
   String? selectedNetwork;
   String phoneNumber = '';
+  String? _idempotencyRequest;
+  String? _idempotencyKey;
   int? selectedAmount;
   String? amountError;
+  bool _processingDialogVisible = false;
   final TextEditingController _amountController = TextEditingController();
   @override
   void dispose() {
@@ -23,16 +116,236 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
     super.dispose();
   }
 
+  Future<bool> _ensureTransactionPin() async {
+    final hasPin = await AuthService.hasTransactionPin();
+
+    if (hasPin) return true;
+    if (!mounted) return false;
+
+    final profile = await AuthService.getMe();
+
+    if (!mounted) return false;
+
+    final phone = profile['phone']?.toString() ?? '';
+
+    if (phone.isEmpty) {
+      throw Exception('Could not find your registered phone number.');
+    }
+
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransactionPinSetupScreen(phone: phone),
+      ),
+    );
+
+    return result == true;
+  }
+
+  void _showProcessingLoader() {
+    if (!mounted || _processingDialogVisible) return;
+
+    _processingDialogVisible = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return PopScope(
+          canPop: false,
+          child: Dialog(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HyellLoader(
+                    size: 76,
+                    showLabel: true,
+                    label: 'Processing your airtime...',
+                  ),
+                  SizedBox(height: 18),
+                  Text(
+                    'Please wait while we process your purchase.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _hideProcessingLoader() {
+    if (!mounted || !_processingDialogVisible) return;
+
+    _processingDialogVisible = false;
+
+    Navigator.of(context, rootNavigator: true).pop();
+  }
+
+  Future<WalletTransactionItem?> _getTransactionByReference(
+    String reference,
+  ) async {
+    for (int attempt = 0; attempt < 4; attempt++) {
+      try {
+        final transactions = await TransactionService.getTransactions();
+
+        for (final transaction in transactions) {
+          if (transaction.reference.trim() == reference.trim()) {
+            return transaction;
+          }
+        }
+      } catch (e) {
+        debugPrint('HYELL airtime transaction lookup error: $e');
+      }
+
+      if (attempt < 3) {
+        await Future.delayed(const Duration(milliseconds: 700));
+      }
+    }
+
+    return null;
+  }
+
+  Future<void> _openAirtimeTransactionResult(String reference) async {
+    final transaction = await _getTransactionByReference(reference);
+
+    if (!mounted) return;
+
+    // Close the processing loader before opening the result screen.
+    _hideProcessingLoader();
+
+    if (transaction == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your airtime request was submitted, but its transaction '
+            'details are not available yet. Please check your history.',
+          ),
+          duration: Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransactionResultScreen(transaction: transaction),
+      ),
+    );
+  }
+
+  Future<void> _purchaseAirtime({
+    required String network,
+    required String phone,
+    required int amount,
+  }) async {
+    final phoneError = validateAirtimePhoneNumber(phone, network);
+
+    if (phoneError != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(phoneError)));
+      return;
+    }
+
+    try {
+      // Ensure transaction PIN is configured.
+      final pinSetupCompleted = await _ensureTransactionPin();
+
+      if (!pinSetupCompleted || !mounted) return;
+
+      // Request transaction PIN.
+      final transactionPin = await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => const EnterPinSheet(),
+      );
+
+      if (!mounted || transactionPin == null) return;
+
+      // Generate or reuse idempotency key.
+      final requestIdentity = '$network|$phone|$amount';
+
+      if (_idempotencyRequest != requestIdentity || _idempotencyKey == null) {
+        _idempotencyRequest = requestIdentity;
+        _idempotencyKey = AirtimeService.newIdempotencyKey();
+      }
+
+      // Show HYELL logo loader before submitting the purchase.
+      _showProcessingLoader();
+
+      // Submit airtime purchase.
+      final result = await AirtimeService.purchase(
+        network: network,
+        amount: amount,
+        phoneNumber: phone,
+        transactionPin: transactionPin,
+        idempotencyKey: _idempotencyKey!,
+      );
+
+      if (!mounted) return;
+
+      final status = result.status.toLowerCase().trim();
+
+      // Successful purchase.
+      if (status == 'success' ||
+          status == 'completed' ||
+          status == 'successful') {
+        _idempotencyKey = null;
+        _idempotencyRequest = null;
+      }
+      // Failed purchase.
+      else if (status == 'failed' || status == 'failure') {
+        _idempotencyKey = null;
+        _idempotencyRequest = null;
+      }
+
+      // Pending and unknown statuses retain the same idempotency key.
+      // The transaction history will provide the authoritative status.
+
+      // Fetch transaction and display the appropriate result screen.
+      await _openAirtimeTransactionResult(result.reference);
+    } catch (e) {
+      if (!mounted) return;
+
+      // Close the loader if it is still visible.
+      _hideProcessingLoader();
+
+      // Preserve the idempotency key after connection errors/timeouts.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
+  }
+
   void _showAirtimePurchaseSheet(BuildContext context, int amount) {
+    final network = selectedNetwork!;
+    final phone = phoneNumber.trim();
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
+      builder: (_) {
         return _AirtimePurchaseSheet(
-          network: selectedNetwork!,
-          phoneNumber: phoneNumber,
+          network: network,
+          phoneNumber: phone,
           amount: amount,
+          onPurchase: () =>
+              _purchaseAirtime(network: network, phone: phone, amount: amount),
         );
       },
     );
@@ -96,25 +409,7 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
               // ======================================================
               // banner
               // =========================================================
-              AspectRatio(
-                aspectRatio: 2.8,
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryDark,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    'Airtime',
-                    style: TextStyle(
-                      color: colors.onPrimary,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
+              const AirtimeScreenCampaignBanner(),
 
               const SizedBox(height: 22),
               // =========================================================
@@ -244,10 +539,16 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
                     onPressed:
                         selectedAmount != null &&
                             selectedAmount! >= 50 &&
-                            selectedAmount! <= 50000
-                        ? () {
-                            _showAirtimePurchaseSheet(context, selectedAmount!);
-                          }
+                            selectedAmount! <= 50000 &&
+                            validateAirtimePhoneNumber(
+                                  phoneNumber.trim(),
+                                  selectedNetwork!,
+                                ) ==
+                                null
+                        ? () => _showAirtimePurchaseSheet(
+                            context,
+                            selectedAmount!,
+                          )
                         : null,
                     child: const Text(
                       'Buy Airtime',
@@ -573,7 +874,49 @@ class _PhoneNumberField extends StatefulWidget {
 }
 
 class _PhoneNumberFieldState extends State<_PhoneNumberField> {
+  static const String _savedPhoneKey = 'hyell_last_airtime_phone';
+
   final TextEditingController _phoneController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreLastNumber();
+  }
+
+  Future<void> _restoreLastNumber() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedNumber = prefs.getString(_savedPhoneKey);
+
+    if (!mounted || savedNumber == null || _phoneController.text.isNotEmpty) {
+      return;
+    }
+
+    _phoneController.text = savedNumber;
+    widget.onChanged(savedNumber);
+  }
+
+  String _normalizePhoneNumber(String value) {
+    String digits = value.replaceAll(RegExp(r'\D'), '');
+
+    if (digits.startsWith('234') && digits.length == 13) {
+      digits = '0${digits.substring(3)}';
+    } else if (digits.length == 10) {
+      digits = '0$digits';
+    }
+
+    return digits;
+  }
+
+  void _handlePhoneChange(String value) {
+    widget.onChanged(value);
+
+    if (value.length == 11) {
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.setString(_savedPhoneKey, value);
+      });
+    }
+  }
 
   Future<void> _pickContact() async {
     final permission = await FlutterContacts.permissions.request(
@@ -581,6 +924,13 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
     );
 
     if (permission != PermissionStatus.granted) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Contact permission is required to select a contact.'),
+        ),
+      );
       return;
     }
 
@@ -588,19 +938,14 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
       properties: {ContactProperty.phone},
     );
 
-    if (!mounted || contact == null) {
+    if (!mounted || contact == null || contact.phones.isEmpty) {
       return;
     }
 
-    if (contact.phones.isEmpty) {
-      return;
-    }
-
-    final number = contact.phones.first.number;
+    final number = _normalizePhoneNumber(contact.phones.first.number);
 
     _phoneController.text = number;
-
-    widget.onChanged(number);
+    _handlePhoneChange(number);
   }
 
   @override
@@ -612,14 +957,25 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final number = _phoneController.text.trim();
+
+    final error = number.isEmpty
+        ? null
+        : validateAirtimePhoneNumber(number, widget.network);
 
     return TextField(
       controller: _phoneController,
       keyboardType: TextInputType.phone,
-      onChanged: widget.onChanged,
-
+      maxLength: 11,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(11),
+      ],
+      onChanged: _handlePhoneChange,
       decoration: InputDecoration(
         hintText: 'Enter phone number',
+        counterText: '',
+        errorText: error,
 
         prefixIcon: Padding(
           padding: const EdgeInsets.all(10),
@@ -719,11 +1075,13 @@ class _AirtimePurchaseSheet extends StatelessWidget {
   final String network;
   final String phoneNumber;
   final int amount;
+  final Future<void> Function() onPurchase;
 
   const _AirtimePurchaseSheet({
     required this.network,
     required this.phoneNumber,
     required this.amount,
+    required this.onPurchase,
   });
 
   @override
@@ -766,9 +1124,7 @@ class _AirtimePurchaseSheet extends StatelessWidget {
             Row(
               children: [
                 _NetworkLogo(network: network),
-
                 const SizedBox(width: 12),
-
                 Expanded(
                   child: Text(
                     network,
@@ -787,9 +1143,7 @@ class _AirtimePurchaseSheet extends StatelessWidget {
             Row(
               children: [
                 Icon(Icons.phone_outlined, color: colors.onSurfaceVariant),
-
                 const SizedBox(width: 12),
-
                 Expanded(
                   child: Text(
                     phoneNumber,
@@ -808,16 +1162,13 @@ class _AirtimePurchaseSheet extends StatelessWidget {
             Row(
               children: [
                 Icon(Icons.payments_outlined, color: colors.onSurfaceVariant),
-
                 const SizedBox(width: 12),
-
                 const Expanded(
                   child: Text(
                     'Airtime',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
-
                 Text(
                   '₦$amount',
                   style: TextStyle(
@@ -831,25 +1182,14 @@ class _AirtimePurchaseSheet extends StatelessWidget {
 
             const SizedBox(height: 24),
 
+            // Confirm purchase
             SizedBox(
               width: double.infinity,
               height: 50,
               child: FilledButton(
                 onPressed: () async {
                   Navigator.pop(context);
-
-                  final pinConfirmed = await showModalBottomSheet<bool>(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (context) {
-                      return const EnterPinSheet();
-                    },
-                  );
-
-                  if (pinConfirmed == true) {
-                    // Actual airtime purchase logic will come here later.
-                  }
+                  await onPurchase();
                 },
                 child: const Text(
                   'Confirm Purchase',

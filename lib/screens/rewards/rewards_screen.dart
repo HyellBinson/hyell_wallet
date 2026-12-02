@@ -1,6 +1,15 @@
 import 'package:flutter/material.dart';
-import '../data/data_screen.dart';
+
 import 'package:hyell_wallet/core/constants/app_colors.dart';
+import 'package:hyell_wallet/widgets/hyell_loader.dart';
+
+import '../data/data_service.dart';
+import '../data/data_plan.dart';
+import '../data/data_screen.dart';
+import '../airtime/airtime_screen.dart';
+import 'referral_screen.dart';
+
+import '../../services/referral_service.dart';
 
 class RewardsScreen extends StatefulWidget {
   const RewardsScreen({super.key});
@@ -10,14 +19,1296 @@ class RewardsScreen extends StatefulWidget {
 }
 
 class _RewardsScreenState extends State<RewardsScreen> {
-  bool showFirstTransactionBonus = true;
+  bool _isLoading = true;
+  bool _isLoadingReferralDeals = true;
 
-  DateTime? bonusExpiresAt;
+  String _selectedNetwork = 'MTN';
 
-  void _startBonusTimer() {
+  List<DataPlan> _hotPlans = [];
+  List<DataPlan> _allPlans = [];
+
+  List<Map<String, dynamic>> _referrals = [];
+  List<Map<String, dynamic>> _allReferralDeals = [];
+  List<Map<String, dynamic>> _availableReferralDeals = [];
+
+  Map<String, dynamic> _referralSummary = {};
+
+  String? _error;
+  String? _referralError;
+
+  static const List<String> _networks = ['MTN', 'Airtel', 'Glo', 'T2mobile'];
+
+  int get _totalReferrals =>
+      (_referralSummary['total_referrals'] as num?)?.toInt() ?? 0;
+
+  int get _depositedReferrals =>
+      (_referralSummary['deposited_referrals'] as num?)?.toInt() ?? 0;
+
+  int get _qualifiedReferrals =>
+      (_referralSummary['qualified_referrals'] as num?)?.toInt() ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRewards();
+  }
+
+  // --------------------------------------------------
+  // LOAD REWARDS
+  // --------------------------------------------------
+
+  Future<void> _loadRewards() async {
+    if (!mounted) return;
+
     setState(() {
-      bonusExpiresAt = DateTime.now().add(const Duration(hours: 24));
+      _isLoading = true;
+      _isLoadingReferralDeals = true;
+      _error = null;
+      _referralError = null;
     });
+
+    await Future.wait([_loadCatalogue(), _loadReferralInformation()]);
+  }
+
+  Future<void> _loadCatalogue() async {
+    try {
+      final plans = await DataService.getCatalogue();
+
+      if (!mounted) return;
+
+      final activePlans = plans.where((plan) => plan.isActive).toList();
+
+      activePlans.sort((a, b) => a.price.compareTo(b.price));
+
+      setState(() {
+        _allPlans = activePlans;
+        _hotPlans = activePlans.where((plan) => plan.isHot).toList();
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadReferralInformation() async {
+    try {
+      final results = await Future.wait([
+        ReferralService.getSummary(),
+        ReferralService.getDeals(),
+      ]);
+
+      if (!mounted) return;
+
+      final summary = Map<String, dynamic>.from(results[0] as Map);
+
+      final deals = (results[1] as List<Map<String, dynamic>>);
+
+      final referrals = (summary['referrals'] as List? ?? [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      final availableDeals = deals.where((deal) {
+        final id = _getDealId(deal);
+        final status = _dealStatus(deal);
+
+        return id.isNotEmpty && status == 'available';
+      }).toList();
+
+      setState(() {
+        _referralSummary = summary;
+        _referrals = referrals;
+        _allReferralDeals = deals;
+        _availableReferralDeals = availableDeals;
+        _isLoadingReferralDeals = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _referralError = e.toString().replaceFirst('Exception: ', '');
+        _isLoadingReferralDeals = false;
+      });
+    }
+  }
+
+  Future<void> _refreshRewards() async {
+    await _loadRewards();
+  }
+
+  // --------------------------------------------------
+  // REFERRAL HELPERS
+  // --------------------------------------------------
+
+  String _getDealId(Map<String, dynamic> deal) {
+    return (deal['id'] ?? deal['deal_id'] ?? deal['referral_deal_id'] ?? '')
+        .toString();
+  }
+
+  String _dealStatus(Map<String, dynamic> deal) {
+    return (deal['status'] ?? 'unavailable').toString().toLowerCase();
+  }
+
+  String _referralStatus(Map<String, dynamic> referral) {
+    return (referral['status'] ??
+            referral['referral_status'] ??
+            referral['qualification_status'] ??
+            'pending')
+        .toString()
+        .toLowerCase();
+  }
+
+  String _referralName(Map<String, dynamic> referral) {
+    final name =
+        referral['username'] ??
+        referral['full_name'] ??
+        referral['name'] ??
+        referral['phone_number'] ??
+        referral['phone'] ??
+        'HYELL User';
+
+    return name.toString();
+  }
+
+  String _referralPhone(Map<String, dynamic> referral) {
+    return (referral['phone_number'] ?? referral['phone'] ?? '').toString();
+  }
+
+  Map<String, dynamic>? _findDealForReferral(Map<String, dynamic> referral) {
+    final referralId =
+        (referral['id'] ?? referral['user_id'] ?? referral['referred_user_id'])
+            .toString();
+
+    if (referralId.isEmpty || referralId == 'null') {
+      return null;
+    }
+
+    for (final deal in _allReferralDeals) {
+      final dealReferralId = (deal['referred_user_id'] ?? deal['user_id'])
+          .toString();
+
+      if (dealReferralId == referralId) {
+        return deal;
+      }
+    }
+
+    return null;
+  }
+
+  String _formatStatus(String status) {
+    if (status.isEmpty) return 'Pending';
+
+    return status
+        .replaceAll('_', ' ')
+        .split(' ')
+        .map((word) {
+          if (word.isEmpty) return word;
+
+          return '${word[0].toUpperCase()}${word.substring(1)}';
+        })
+        .join(' ');
+  }
+
+  // --------------------------------------------------
+  // NAVIGATION
+  // --------------------------------------------------
+
+  void _openReferral() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ReferralScreen()),
+    );
+  }
+
+  void _openData() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const DataScreen()),
+    );
+  }
+
+  void _openAirtime() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AirtimeScreen()),
+    );
+  }
+
+  void _openAllReferrals() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            ReferralListScreen(referrals: _referrals, deals: _allReferralDeals),
+      ),
+    );
+  }
+
+  void _openDataForReferral(Map<String, dynamic> referral) {
+    final deal = _findDealForReferral(referral);
+
+    if (deal == null || _dealStatus(deal) != 'available') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This referral does not have an available deal yet.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    _openData();
+  }
+
+  // --------------------------------------------------
+  // HOT DEAL FILTER
+  // --------------------------------------------------
+
+  List<DataPlan> get _selectedNetworkPlans {
+    return _hotPlans.where((plan) {
+      final network = plan.network.toLowerCase();
+
+      switch (_selectedNetwork) {
+        case 'MTN':
+          return network == 'mtn' || network.startsWith('mtn-');
+
+        case 'Airtel':
+          return network == 'airtel' || network.startsWith('airtel-');
+
+        case 'Glo':
+          return network == 'glo' || network.startsWith('glo-');
+
+        case 'T2mobile':
+          return network == 't2' ||
+              network == 't2mobile' ||
+              network.startsWith('t2-') ||
+              network.startsWith('t2mobile-') ||
+              network == '9mobile' ||
+              network.startsWith('9mobile-');
+
+        default:
+          return false;
+      }
+    }).toList();
+  }
+
+  // --------------------------------------------------
+  // HOT DEAL DETAILS
+  // --------------------------------------------------
+
+  void _showPlanDetails(DataPlan plan) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'HYELL Hot Deal',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '${plan.data} ${plan.network} Data',
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 21,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Validity: ${plan.validity.isEmpty ? 'As provided' : plan.validity}',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '₦${plan.price.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 25,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 17),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _openData();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Continue to Data'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // --------------------------------------------------
+  // REFERRAL DEAL PURCHASE
+  // --------------------------------------------------
+
+  Future<void> _redeemReferralPlan(
+    DataPlan plan, {
+    String? selectedDealId,
+  }) async {
+    if (!plan.hasReferralPrice) return;
+
+    if (_availableReferralDeals.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You do not have an available referral deal.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final deal = selectedDealId == null
+        ? _availableReferralDeals.first
+        : _availableReferralDeals.firstWhere(
+            (item) => _getDealId(item) == selectedDealId,
+            orElse: () => <String, dynamic>{},
+          );
+
+    final dealId = _getDealId(deal);
+
+    if (dealId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This referral deal is no longer available.'),
+        ),
+      );
+      return;
+    }
+
+    final phoneController = TextEditingController();
+    final pinController = TextEditingController();
+
+    bool isSubmitting = false;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: const Text('Redeem Referral Deal'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${plan.data} ${plan.network} Data',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        '₦${plan.price.toStringAsFixed(0)} → '
+                        '₦${plan.referralSellingPrice!.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      TextField(
+                        controller: phoneController,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Recipient phone number',
+                          hintText: '08012345678',
+                          prefixIcon: Icon(Icons.phone_android_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: pinController,
+                        keyboardType: TextInputType.number,
+                        obscureText: true,
+                        maxLength: 4,
+                        decoration: const InputDecoration(
+                          labelText: 'Transaction PIN',
+                          prefixIcon: Icon(Icons.lock_outline_rounded),
+                          counterText: '',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Your wallet will be charged the referral price.',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: isSubmitting
+                        ? null
+                        : () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            final phone = phoneController.text.trim();
+                            final pin = pinController.text.trim();
+
+                            if (phone.isEmpty || pin.length != 4) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Enter a valid phone number and 4-digit PIN.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+
+                            setDialogState(() {
+                              isSubmitting = true;
+                            });
+
+                            try {
+                              final result = await DataService.purchase(
+                                planId: plan.id,
+                                phoneNumber: phone,
+                                transactionPin: pin,
+                                idempotencyKey: DataService.newIdempotencyKey(),
+                                referralDealId: dealId,
+                              );
+
+                              if (!dialogContext.mounted) return;
+
+                              Navigator.pop(dialogContext);
+
+                              if (!mounted) return;
+
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    result.status.toLowerCase() == 'completed'
+                                        ? 'Referral deal redeemed successfully!'
+                                        : 'Purchase submitted. Status: ${result.status}',
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+
+                              await _loadRewards();
+                            } catch (e) {
+                              if (!dialogContext.mounted) return;
+
+                              setDialogState(() {
+                                isSubmitting = false;
+                              });
+
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    e.toString().replaceFirst(
+                                      'Exception: ',
+                                      '',
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: isSubmitting
+                        ? const SizedBox(
+                            height: 18,
+                            width: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Redeem Deal'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      phoneController.dispose();
+      pinController.dispose();
+    }
+  }
+
+  // --------------------------------------------------
+  // BUILD
+  // --------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final textColor = colors.onSurface;
+    final mutedColor = colors.onSurfaceVariant;
+    final surface = colors.surface;
+    final borderColor = textColor.withValues(alpha: 0.09);
+
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: _refreshRewards,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 125),
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // HEADER
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Rewards',
+                        style: TextStyle(
+                          color: textColor,
+                          fontSize: 27,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.6,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _refreshRewards,
+                      icon: Icon(Icons.refresh_rounded, color: mutedColor),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 5),
+
+                Text(
+                  'Get more value every time you use HYELL.',
+                  style: TextStyle(color: mutedColor, fontSize: 12.5),
+                ),
+
+                const SizedBox(height: 23),
+
+                // REFERRAL PERFORMANCE
+                _sectionTitle('Referral Performance', textColor),
+
+                const SizedBox(height: 5),
+
+                Text(
+                  'Track the friends you bring to HYELL.',
+                  style: TextStyle(color: mutedColor, fontSize: 11.5),
+                ),
+
+                const SizedBox(height: 14),
+
+                if (_isLoadingReferralDeals)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator(
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  )
+                else if (_referralError != null)
+                  _EmptyState(
+                    icon: Icons.error_outline_rounded,
+                    title: 'Could not load referral information',
+                    subtitle: _referralError!,
+                    buttonText: 'Try Again',
+                    onPressed: _loadReferralInformation,
+                  )
+                else
+                  Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ReferralStatCard(
+                              title: 'Total',
+                              value: _totalReferrals,
+                              icon: Icons.people_alt_rounded,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: _ReferralStatCard(
+                              title: 'Deposited',
+                              value: _depositedReferrals,
+                              icon: Icons.account_balance_wallet_rounded,
+                              color: Colors.blue,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: _ReferralStatCard(
+                              title: 'Qualified',
+                              value: _qualifiedReferrals,
+                              icon: Icons.verified_rounded,
+                              color: Colors.orange,
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 22),
+
+                      // REFERRED USERS
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _sectionTitle('Your Referrals', textColor),
+                          ),
+                          TextButton(
+                            onPressed: _openAllReferrals,
+                            child: Text(
+                              'See All',
+                              style: TextStyle(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      if (_referrals.isEmpty)
+                        _EmptyState(
+                          icon: Icons.people_outline_rounded,
+                          title: 'No referrals yet',
+                          subtitle:
+                              'Invite friends to HYELL and track their progress here.',
+                          buttonText: 'Refer Friends',
+                          onPressed: _openReferral,
+                        )
+                      else
+                        Column(
+                          children: _referrals.take(2).map((referral) {
+                            final deal = _findDealForReferral(referral);
+
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _ReferralUserCard(
+                                name: _referralName(referral),
+                                phone: _referralPhone(referral),
+                                referralStatus: _referralStatus(referral),
+                                dealStatus: deal == null
+                                    ? 'no deal'
+                                    : _dealStatus(deal),
+                                onBuyData:
+                                    deal != null &&
+                                        _dealStatus(deal) == 'available'
+                                    ? () => _openDataForReferral(referral)
+                                    : null,
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                    ],
+                  ),
+
+                const SizedBox(height: 24),
+
+                // REFERRAL DEALS
+                Row(
+                  children: [
+                    Expanded(
+                      child: _sectionTitle('Referral Data Deals', textColor),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        '${_availableReferralDeals.length} available',
+                        style: TextStyle(
+                          color: AppColors.primaryDark,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 5),
+
+                Text(
+                  'Enjoy special data prices unlocked through referrals.',
+                  style: TextStyle(color: mutedColor, fontSize: 11.5),
+                ),
+
+                const SizedBox(height: 14),
+
+                if (_isLoadingReferralDeals)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(15),
+                      child: CircularProgressIndicator(
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  )
+                else if (_availableReferralDeals.isEmpty)
+                  _EmptyState(
+                    icon: Icons.card_giftcard_rounded,
+                    title: 'No available referral deals',
+                    subtitle:
+                        'Qualify your referrals to unlock special data prices.',
+                  )
+                else if (_allPlans.where((p) => p.hasReferralPrice).isEmpty)
+                  _EmptyState(
+                    icon: Icons.wifi_off_rounded,
+                    title: 'No special plans available',
+                    subtitle:
+                        'Your referral deal is ready, but no plans currently have referral prices configured.',
+                  )
+                else
+                  Column(
+                    children: _allPlans
+                        .where((plan) => plan.hasReferralPrice)
+                        .take(2)
+                        .map((plan) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: _ReferralDealCard(
+                              plan: plan,
+                              onTap: () => _redeemReferralPlan(plan),
+                            ),
+                          );
+                        })
+                        .toList(),
+                  ),
+
+                const SizedBox(height: 27),
+
+                // HOT DEALS
+                Row(
+                  children: [
+                    Expanded(child: _sectionTitle('Hot Data Deals', textColor)),
+                    const Icon(
+                      Icons.local_fire_department_rounded,
+                      color: AppColors.primary,
+                      size: 22,
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 5),
+
+                Text(
+                  'Discover specially selected data offers.',
+                  style: TextStyle(color: mutedColor, fontSize: 11.5),
+                ),
+
+                const SizedBox(height: 15),
+
+                // NETWORK SELECTOR
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: _networks.map((network) {
+                      final selected = _selectedNetwork == network;
+
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 9),
+                        child: ChoiceChip(
+                          label: Text(network),
+                          selected: selected,
+                          onSelected: (_) {
+                            setState(() {
+                              _selectedNetwork = network;
+                            });
+                          },
+                          selectedColor: AppColors.primary,
+                          backgroundColor: surface,
+                          labelStyle: TextStyle(
+                            color: selected ? Colors.white : textColor,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                          side: BorderSide(
+                            color: selected ? AppColors.primary : borderColor,
+                          ),
+                          showCheckmark: false,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+
+                const SizedBox(height: 15),
+
+                // HOT DEAL CONTENT
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 35),
+                    child: Center(
+                      child: HyellLoader(
+                        size: 65,
+                        showLabel: true,
+                        label: 'Loading hot deals...',
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  )
+                else if (_error != null)
+                  _EmptyState(
+                    icon: Icons.wifi_off_rounded,
+                    title: 'Could not load hot deals',
+                    subtitle: _error!,
+                    buttonText: 'Try Again',
+                    onPressed: _loadCatalogue,
+                  )
+                else if (_selectedNetworkPlans.isEmpty)
+                  _EmptyState(
+                    icon: Icons.local_offer_outlined,
+                    title: 'No hot deals available',
+                    subtitle:
+                        'There are currently no hot deals for $_selectedNetwork. Check back later.',
+                  )
+                else
+                  Column(
+                    children: _selectedNetworkPlans.take(6).map((plan) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _HotDealCard(
+                          plan: plan,
+                          onTap: () => _showPlanDetails(plan),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+
+                const SizedBox(height: 25),
+
+                // BUY DATA AND AIRTIME SHORTCUTS
+                _sectionTitle('Quick Actions', textColor),
+
+                const SizedBox(height: 5),
+
+                Text(
+                  'Get connected in just a few taps.',
+                  style: TextStyle(color: mutedColor, fontSize: 11.5),
+                ),
+
+                const SizedBox(height: 14),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ShortcutCard(
+                        icon: Icons.wifi_rounded,
+                        title: 'Buy Data',
+                        subtitle: 'Explore data plans',
+                        onTap: _openData,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _ShortcutCard(
+                        icon: Icons.phone_android_rounded,
+                        title: 'Buy Airtime',
+                        subtitle: 'Top up your line',
+                        onTap: _openAirtime,
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 22),
+
+                // REFER & EARN
+                InkWell(
+                  onTap: _openReferral,
+                  borderRadius: BorderRadius.circular(17),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.primarySoft,
+                      borderRadius: BorderRadius.circular(17),
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.15),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          height: 43,
+                          width: 43,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Icon(
+                            Icons.people_alt_rounded,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Refer & Earn',
+                                style: TextStyle(
+                                  color: AppColors.primaryDark,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Invite friends and unlock more rewards.',
+                                style: TextStyle(
+                                  color: AppColors.primaryDark,
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          color: AppColors.primaryDark,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String title, Color color) {
+    return Text(
+      title,
+      style: TextStyle(color: color, fontSize: 17, fontWeight: FontWeight.w900),
+    );
+  }
+}
+
+// ==================================================
+// REFERRAL STAT CARD
+// ==================================================
+
+class _ReferralStatCard extends StatelessWidget {
+  final String title;
+  final int value;
+  final IconData icon;
+  final Color color;
+
+  const _ReferralStatCard({
+    required this.title,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 13),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: colors.onSurface.withValues(alpha: 0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(height: 12),
+          Text(
+            value.toString(),
+            style: TextStyle(
+              color: colors.onSurface,
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ==================================================
+// REFERRAL USER CARD
+// ==================================================
+
+class _ReferralUserCard extends StatelessWidget {
+  final String name;
+  final String phone;
+  final String referralStatus;
+  final String dealStatus;
+  final VoidCallback? onBuyData;
+
+  const _ReferralUserCard({
+    required this.name,
+    required this.phone,
+    required this.referralStatus,
+    required this.dealStatus,
+    this.onBuyData,
+  });
+
+  String _pretty(String value) {
+    return value
+        .replaceAll('_', ' ')
+        .split(' ')
+        .map(
+          (word) => word.isEmpty
+              ? word
+              : '${word[0].toUpperCase()}${word.substring(1)}',
+        )
+        .join(' ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    final available = dealStatus == 'available';
+
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: colors.onSurface.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 22,
+            backgroundColor: AppColors.primarySoft,
+            child: Icon(Icons.person_rounded, color: AppColors.primaryDark),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12.5,
+                  ),
+                ),
+                if (phone.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    phone,
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 5,
+                  children: [
+                    _StatusPill(
+                      label: _pretty(referralStatus),
+                      color: AppColors.primary,
+                    ),
+                    _StatusPill(
+                      label: _pretty(dealStatus),
+                      color: available ? AppColors.primary : Colors.orange,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (onBuyData != null) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: onBuyData,
+              child: Text(
+                'Buy Data',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 10,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ==================================================
+// STATUS PILL
+// ==================================================
+
+class _StatusPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _StatusPill({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+// ==================================================
+// FULL REFERRAL LIST SCREEN
+// ==================================================
+
+class ReferralListScreen extends StatelessWidget {
+  final List<Map<String, dynamic>> referrals;
+  final List<Map<String, dynamic>> deals;
+
+  const ReferralListScreen({
+    super.key,
+    required this.referrals,
+    required this.deals,
+  });
+
+  String _dealStatus(Map<String, dynamic>? deal) {
+    if (deal == null) return 'no deal';
+
+    return (deal['status'] ?? 'unavailable').toString().toLowerCase();
+  }
+
+  Map<String, dynamic>? _findDeal(Map<String, dynamic> referral) {
+    final userId =
+        (referral['id'] ?? referral['user_id'] ?? referral['referred_user_id'])
+            .toString();
+
+    if (userId.isEmpty || userId == 'null') return null;
+
+    for (final deal in deals) {
+      final referredUserId = (deal['referred_user_id'] ?? deal['user_id'])
+          .toString();
+
+      if (userId == referredUserId) {
+        return deal;
+      }
+    }
+
+    return null;
+  }
+
+  String _name(Map<String, dynamic> referral) {
+    return (referral['username'] ??
+            referral['full_name'] ??
+            referral['name'] ??
+            referral['phone_number'] ??
+            referral['phone'] ??
+            'HYELL User')
+        .toString();
+  }
+
+  String _phone(Map<String, dynamic> referral) {
+    return (referral['phone_number'] ?? referral['phone'] ?? '').toString();
+  }
+
+  String _referralStatus(Map<String, dynamic> referral) {
+    return (referral['status'] ??
+            referral['referral_status'] ??
+            referral['qualification_status'] ??
+            'pending')
+        .toString()
+        .toLowerCase();
   }
 
   @override
@@ -25,630 +1316,88 @@ class _RewardsScreenState extends State<RewardsScreen> {
     final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ========================================================
-              // HEADER
-              // ========================================================
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                    },
-                    icon: const Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: 20,
-                    ),
-                  ),
-
-                  Expanded(
-                    child: Text(
-                      'Rewards',
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-
-                  IconButton(
-                    onPressed: () {},
-                    icon: Icon(
-                      Icons.notifications_none_rounded,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 16),
-
-              // ========================================================
-              // REWARD BALANCE CARD
-              // ========================================================
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: colors.primary,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Your Rewards',
-                      style: TextStyle(
-                        color: colors.onPrimary.withValues(alpha: 0.8),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    Text(
-                      '2,450',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-
-                    Text(
-                      'Reward points',
-                      style: TextStyle(
-                        color: colors.onPrimary.withValues(alpha: 0.8),
-                        fontSize: 13,
-                      ),
-                    ),
-
-                    const SizedBox(height: 18),
-
-                    SizedBox(
-                      height: 42,
-                      child: FilledButton(
-                        onPressed: () {},
-                        style: FilledButton.styleFrom(
-                          backgroundColor: colors.onPrimary,
-                          foregroundColor: colors.primary,
-                        ),
-                        child: const Text(
-                          'Redeem',
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // ========================================================
-              // REWARD PROGRESS
-              // ========================================================
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? AppColors.dividerDark
-                        : AppColors.divider,
-                    width: 1,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Your Progress',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-
-                        Text(
-                          'Bronze',
-                          style: TextStyle(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    Text(
-                      '2 purchases',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: LinearProgressIndicator(
-                        value: 2 / 3,
-                        minHeight: 8,
-                        backgroundColor: colors.surfaceContainerHighest,
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    Text(
-                      '1 more purchase to reach Silver',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // ========================================================
-              // CASHBACK & BONUSES
-              // ========================================================
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? AppColors.dividerDark
-                        : AppColors.divider,
-                    width: 1,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Cashback & Bonuses',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-
-                        Icon(
-                          Icons.local_fire_department_rounded,
-                          color: colors.primary,
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 6),
-
-                    Text(
-                      'Buy more, earn more',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    _RewardBonusRow(title: '₦500+ purchase', reward: '10–20MB'),
-
-                    const SizedBox(height: 10),
-
-                    _RewardBonusRow(
-                      title: '₦1,000+ purchase',
-                      reward: '30–50MB',
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    _RewardBonusRow(
-                      title: '₦2,000+ purchase',
-                      reward: 'Bigger reward',
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // ========================================================
-              // FIRST TRANSACTION BONUS
-              // ========================================================
-              if (showFirstTransactionBonus)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: colors.outlineVariant),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.10),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.celebration_rounded,
-                          color: colors.primary,
-                          size: 23,
-                        ),
-                      ),
-
-                      const SizedBox(width: 12),
-
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'First Transaction Bonus',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-
-                            const SizedBox(height: 5),
-
-                            Text(
-                              'Your first transaction unlocked a free 50MB bonus.',
-
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.4,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            if (bonusExpiresAt != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                'Expires in 24 hours',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.primary,
-                                ),
-                              ),
-                            ],
-
-                            const SizedBox(height: 12),
-
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.card_giftcard_rounded,
-                                  size: 18,
-                                  color: colors.primary,
-                                ),
-
-                                const SizedBox(width: 6),
-
-                                Text(
-                                  '50MB bonus',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: colors.primary,
-                                  ),
-                                ),
-
-                                const Spacer(),
-
-                                SizedBox(
-                                  height: 36,
-                                  child: FilledButton(
-                                    onPressed: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const DataScreen(
-                                            isClaimingBonus: true,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    child: const Text(
-                                      'Claim',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-              const SizedBox(height: 24),
-
-              // refer and earn
-              // ========================================================
-              // REFERRAL + ACTIVITY REWARD
-              // ========================================================
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: colors.outlineVariant),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: 0.10),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.people_alt_rounded,
-                            color: colors.primary,
-                            size: 23,
-                          ),
-                        ),
-
-                        const SizedBox(width: 12),
-
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Referral + Activity',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-
-                              const SizedBox(height: 4),
-
-                              Text(
-                                'Invite friends and stay active to unlock bigger rewards.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 1.4,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 18),
-
-                    // Transaction requirement
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.shopping_cart_checkout_rounded,
-                            size: 20,
-                            color: colors.primary,
-                          ),
-
-                          const SizedBox(width: 10),
-
-                          Expanded(
-                            child: Text(
-                              'Make an eligible transaction',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-
-                          Icon(
-                            Icons.check_circle_outline_rounded,
-                            size: 20,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    // Referral requirement
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.person_add_alt_1_rounded,
-                            size: 20,
-                            color: colors.primary,
-                          ),
-
-                          const SizedBox(width: 10),
-
-                          Expanded(
-                            child: Text(
-                              'Refer 1 friend or stay active',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-
-                          Icon(
-                            Icons.lock_outline_rounded,
-                            size: 20,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.card_giftcard_rounded,
-                            size: 20,
-                            color: colors.primary,
-                          ),
-
-                          const SizedBox(width: 8),
-
-                          Text(
-                            'Unlock up to 5GB Data',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: colors.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-              // ========================================================
-              // WAYS TO EARN
-              // ========================================================
-              Text(
-                'Ways to earn',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-              ),
-
-              const SizedBox(height: 12),
-
-              // We'll build the earning cards next.
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-
-                  final columns = width < 330 ? 1 : 2;
-
-                  return GridView.count(
-                    crossAxisCount: columns,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: columns == 1 ? 3.2 : 1.35,
-                    children: [
-                      _RewardEarnCard(
-                        icon: Icons.card_giftcard_rounded,
-                        title: 'Daily Bonus',
-                        subtitle: 'Claim your daily reward',
-                        onTap: () {},
-                      ),
-
-                      _RewardEarnCard(
-                        icon: Icons.people_alt_outlined,
-                        title: 'Refer Friends',
-                        subtitle: 'Earn when friends join',
-                        onTap: () {},
-                      ),
-
-                      _RewardEarnCard(
-                        icon: Icons.phone_android_rounded,
-                        title: 'Buy Data & Airtime',
-                        subtitle: 'Earn rewards from purchases',
-                        onTap: () {},
-                      ),
-
-                      _RewardEarnCard(
-                        icon: Icons.account_balance_wallet_outlined,
-                        title: 'Cashback',
-                        subtitle: 'Get cashback on eligible purchases',
-                        onTap: () {},
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
+      appBar: AppBar(
+        title: const Text(
+          'Your Referrals',
+          style: TextStyle(fontWeight: FontWeight.w900),
         ),
       ),
+      body: referrals.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(25),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.people_outline_rounded,
+                      size: 48,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No referrals yet',
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Your invited friends will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.all(18),
+              itemCount: referrals.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final referral = referrals[index];
+                final deal = _findDeal(referral);
+                final dealStatus = _dealStatus(deal);
+
+                return _ReferralUserCard(
+                  name: _name(referral),
+                  phone: _phone(referral),
+                  referralStatus: _referralStatus(referral),
+                  dealStatus: dealStatus,
+                  onBuyData: dealStatus == 'available'
+                      ? () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const DataScreen(),
+                            ),
+                          );
+                        }
+                      : null,
+                );
+              },
+            ),
     );
   }
 }
 
-class _RewardEarnCard extends StatelessWidget {
+// ==================================================
+// SHORTCUT CARD
+// ==================================================
+
+class _ShortcutCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
 
-  const _RewardEarnCard({
+  const _ShortcutCard({
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -659,64 +1408,42 @@ class _RewardEarnCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: colors.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: Theme.of(context).brightness == Brightness.dark
-                ? AppColors.dividerDark
-                : AppColors.divider,
-          ),
+          border: Border.all(color: colors.onSurface.withValues(alpha: 0.08)),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              width: 42,
               height: 42,
+              width: 42,
               decoration: BoxDecoration(
-                color: colors.primary.withValues(alpha: 0.10),
-                shape: BoxShape.circle,
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: colors.primary, size: 21),
+              child: Icon(icon, color: AppColors.primaryDark, size: 23),
             ),
-
-            const SizedBox(width: 12),
-
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-
-                  const SizedBox(height: 4),
-
-                  Text(
-                    subtitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 11),
+            Text(
+              title,
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
               ),
             ),
-
-            Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 10.5),
+            ),
           ],
         ),
       ),
@@ -724,45 +1451,284 @@ class _RewardEarnCard extends StatelessWidget {
   }
 }
 
-// rewardbonus row
+// ==================================================
+// HOT DEAL CARD
+// ==================================================
 
-class _RewardBonusRow extends StatelessWidget {
+class _HotDealCard extends StatelessWidget {
+  final DataPlan plan;
+  final VoidCallback onTap;
+
+  const _HotDealCard({required this.plan, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(15),
+      child: Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: colors.onSurface.withValues(alpha: 0.09)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              height: 44,
+              width: 44,
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.wifi_rounded,
+                color: AppColors.primaryDark,
+                size: 23,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${plan.data} Data',
+                    style: TextStyle(
+                      color: colors.onSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${plan.network} • ${plan.validity.isEmpty ? 'Data plan' : plan.validity}',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'HOT DEAL',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '₦${plan.price.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    color: AppColors.primaryDark,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: colors.onSurfaceVariant,
+                  size: 20,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ==================================================
+// REFERRAL DEAL CARD
+// ==================================================
+
+class _ReferralDealCard extends StatelessWidget {
+  final DataPlan plan;
+  final VoidCallback onTap;
+
+  const _ReferralDealCard({required this.plan, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    final referralPrice = plan.referralSellingPrice!;
+    final savings = plan.referralSavings;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.primary.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              height: 46,
+              width: 46,
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(
+                Icons.card_giftcard_rounded,
+                color: AppColors.primaryDark,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${plan.data} ${plan.network}',
+                    style: TextStyle(
+                      color: colors.onSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    plan.validity.isEmpty ? 'Data plan' : plan.validity,
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Text(
+                    'SAVE ₦${savings.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      color: AppColors.primaryDark,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '₦${plan.price.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 10,
+                    decoration: TextDecoration.lineThrough,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '₦${referralPrice.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Icon(
+                  Icons.arrow_forward_rounded,
+                  color: colors.onSurfaceVariant,
+                  size: 17,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ==================================================
+// EMPTY STATE
+// ==================================================
+
+class _EmptyState extends StatelessWidget {
+  final IconData icon;
   final String title;
-  final String reward;
+  final String subtitle;
+  final String? buttonText;
+  final VoidCallback? onPressed;
 
-  const _RewardBonusRow({required this.title, required this.reward});
+  const _EmptyState({
+    this.icon = Icons.info_outline_rounded,
+    required this.title,
+    required this.subtitle,
+    this.buttonText,
+    this.onPressed,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 23),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: colors.onSurface.withValues(alpha: 0.08)),
       ),
-      child: Row(
+      child: Column(
         children: [
-          Icon(Icons.card_giftcard_rounded, size: 20, color: colors.primary),
-
-          const SizedBox(width: 10),
-
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-          ),
-
+          Icon(icon, color: colors.onSurfaceVariant, size: 31),
+          const SizedBox(height: 10),
           Text(
-            reward,
+            title,
+            textAlign: TextAlign.center,
             style: TextStyle(
+              color: colors.onSurface,
               fontSize: 13,
               fontWeight: FontWeight.w800,
-              color: colors.primary,
             ),
           ),
+          const SizedBox(height: 5),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 11,
+              height: 1.4,
+            ),
+          ),
+          if (buttonText != null && onPressed != null) ...[
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: onPressed,
+              child: Text(
+                buttonText!,
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

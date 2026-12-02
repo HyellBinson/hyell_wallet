@@ -1,7 +1,10 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
+
+import 'package:hyell_wallet/core/constants/app_colors.dart';
+import 'package:hyell_wallet/screens/auth/login_screen.dart';
 import 'package:hyell_wallet/screens/main_shell.dart';
-import '../../core/constants/app_colors.dart';
-import '../home/home_screen.dart';
+import 'package:hyell_wallet/services/auth_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -12,51 +15,88 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
+  final LocalAuthentication _localAuth = LocalAuthentication();
+
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
-  late Animation<double> _textAnimation;
+
   late AnimationController _loaderController;
 
   late Animation<double> _dotOneAnimation;
   late Animation<double> _dotTwoAnimation;
   late Animation<double> _dotThreeAnimation;
 
+  bool _isNavigating = false;
+
+  Future<void> _navigateAfterSplash() async {
+    if (_isNavigating) return;
+    _isNavigating = true;
+
+    Widget destination = const LoginScreen();
+
+    try {
+      final token = await AuthService.getAccessToken();
+
+      if (token != null && token.isNotEmpty) {
+        // Validate the saved session before granting access.
+        await AuthService.getMe();
+
+        final biometricEnabled = await AuthService.isBiometricEnabled();
+
+        if (biometricEnabled) {
+          final supported = await _localAuth.isDeviceSupported();
+
+          if (supported) {
+            final authenticated = await _localAuth.authenticate(
+              localizedReason:
+                  'Authenticate to securely access your HYELL Wallet.',
+              biometricOnly: true,
+            );
+
+            if (authenticated) {
+              destination = const MainShell();
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // If authentication fails or the session is invalid,
+      // the user can continue with normal phone and PIN login.
+      destination = const LoginScreen();
+    }
+
+    if (!mounted) return;
+
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => destination));
+  }
+
   @override
   void initState() {
     super.initState();
 
-    // Main splash animation controller
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     );
 
-    // Logo fade animation
     _fadeAnimation = CurvedAnimation(
       parent: _controller,
       curve: Curves.easeOutCubic,
     );
 
-    // Logo scale animation
     _scaleAnimation = Tween<double>(
       begin: 0.7,
       end: 1.0,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
 
-    // Text animation
-    _textAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.35, 1.0, curve: Curves.easeOutCubic),
-    );
-
-    // Loader controller
     _loaderController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     );
 
-    // Loader animations
     _dotOneAnimation = Tween<double>(begin: 0.7, end: 1.3).animate(
       CurvedAnimation(
         parent: _loaderController,
@@ -78,18 +118,12 @@ class _SplashScreenState extends State<SplashScreen>
       ),
     );
 
-    // Start animations AFTER all animations have been created.
-
     _controller.forward();
-
     _loaderController.repeat();
 
     Future.delayed(const Duration(seconds: 3), () {
       if (!mounted) return;
-
-      Navigator.of(
-        context,
-      ).pushReplacement(MaterialPageRoute(builder: (_) => const MainShell()));
+      _navigateAfterSplash();
     });
   }
 
@@ -111,10 +145,6 @@ class _SplashScreenState extends State<SplashScreen>
                 120.0,
                 170.0,
               );
-              final titleSize = (constraints.maxWidth * 0.085).clamp(
-                28.0,
-                38.0,
-              );
 
               return Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -131,7 +161,6 @@ class _SplashScreenState extends State<SplashScreen>
                         ),
                       );
                     },
-
                     child: Image.asset(
                       'assets/images/logo_icon.png',
                       width: logoSize,
@@ -170,25 +199,6 @@ class _SplashScreenState extends State<SplashScreen>
                       ),
                     ),
                   ),
-                  // text
-                  /* AnimatedBuilder(
-                    animation: _textAnimation,
-                    builder: (context, child) {
-                      return Opacity(
-                        opacity: _textAnimation.value,
-                        child: child,
-                      );
-                    },
-                    child: Text(
-                      'Hyell',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 4,
-                        fontSize: titleSize,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),*/
                 ],
               );
             },

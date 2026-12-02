@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/constants/app_colors.dart';
-import '../services/pin_service.dart';
+import 'hyell_loader.dart';
 
 class EnterPinSheet extends StatefulWidget {
   const EnterPinSheet({super.key});
@@ -12,42 +12,18 @@ class EnterPinSheet extends StatefulWidget {
 class _EnterPinSheetState extends State<EnterPinSheet> {
   final TextEditingController _pinController = TextEditingController();
 
-  bool _isVerifying = false;
-
   @override
   void dispose() {
     _pinController.dispose();
     super.dispose();
   }
 
-  Future<void> _verifyPin() async {
+  void _submitPin() {
     final pin = _pinController.text;
 
-    if (pin.length != 4 || _isVerifying) {
-      return;
-    }
+    if (pin.length != 4) return;
 
-    setState(() {
-      _isVerifying = true;
-    });
-
-    final isCorrect = await PinService.verifyPin(pin);
-
-    if (!mounted) return;
-
-    if (isCorrect) {
-      Navigator.pop(context, true);
-    } else {
-      _pinController.clear();
-
-      setState(() {
-        _isVerifying = false;
-      });
-
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Incorrect PIN')));
-    }
+    Navigator.pop(context, pin);
   }
 
   @override
@@ -70,9 +46,6 @@ class _EnterPinSheetState extends State<EnterPinSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // ============================================================
-              // HANDLE
-              // ============================================================
               Container(
                 width: 40,
                 height: 4,
@@ -81,36 +54,19 @@ class _EnterPinSheetState extends State<EnterPinSheet> {
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-
               const SizedBox(height: 22),
-
-              // ============================================================
-              // LOCK ICON
-              // ============================================================
               Icon(Icons.lock_rounded, size: 30, color: AppColors.primaryDark),
-
               const SizedBox(height: 10),
-
-              // ============================================================
-              // TITLE
-              // ============================================================
               const Text(
                 'Enter your PIN',
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
-
               const SizedBox(height: 6),
-
               Text(
                 'Enter your 4-digit transaction PIN',
                 style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               ),
-
               const SizedBox(height: 22),
-
-              // ============================================================
-              // PIN CIRCLES
-              // ============================================================
               AnimatedContainer(
                 duration: const Duration(milliseconds: 250),
                 curve: Curves.easeOut,
@@ -142,12 +98,7 @@ class _EnterPinSheetState extends State<EnterPinSheet> {
                   }),
                 ),
               ),
-
               const SizedBox(height: 18),
-
-              // ============================================================
-              // HIDDEN PIN INPUT
-              // ============================================================
               SizedBox(
                 height: 1,
                 width: 1,
@@ -168,46 +119,26 @@ class _EnterPinSheetState extends State<EnterPinSheet> {
                   ),
                   onChanged: (value) {
                     setState(() {});
-
                     if (value.length == 4) {
-                      _verifyPin();
+                      _submitPin();
                     }
                   },
                 ),
               ),
-
               const SizedBox(height: 10),
-
-              // ============================================================
-              // BUTTONS
-              // ============================================================
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: _isVerifying
-                          ? null
-                          : () {
-                              Navigator.pop(context);
-                            },
+                      onPressed: () => Navigator.pop(context),
                       child: const Text('Cancel'),
                     ),
                   ),
-
                   const SizedBox(width: 10),
-
                   Expanded(
                     child: FilledButton(
-                      onPressed: pin.length == 4 && !_isVerifying
-                          ? _verifyPin
-                          : null,
-                      child: _isVerifying
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Confirm'),
+                      onPressed: pin.length == 4 ? _submitPin : null,
+                      child: const Text('Confirm'),
                     ),
                   ),
                 ],

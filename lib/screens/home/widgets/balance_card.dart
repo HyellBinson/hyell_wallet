@@ -1,17 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:hyell_wallet/core/constants/app_colors.dart';
 
-class BalanceCard extends StatefulWidget {
+class BalanceCard extends StatelessWidget {
   final double balance;
+  final bool isBalanceVisible;
+  final VoidCallback onVisibilityChanged;
+  final VoidCallback onAddMoneyPressed;
 
-  const BalanceCard({super.key, required this.balance});
-
-  @override
-  State<BalanceCard> createState() => _BalanceCardState();
-}
-
-class _BalanceCardState extends State<BalanceCard> {
-  bool _isBalanceVisible = true;
+  const BalanceCard({
+    super.key,
+    required this.balance,
+    required this.isBalanceVisible,
+    required this.onVisibilityChanged,
+    required this.onAddMoneyPressed,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -53,19 +55,13 @@ class _BalanceCardState extends State<BalanceCard> {
                               ),
                             ),
                           ),
-
                           const SizedBox(width: 6),
-
                           IconButton(
-                            onPressed: () {
-                              setState(() {
-                                _isBalanceVisible = !_isBalanceVisible;
-                              });
-                            },
+                            onPressed: onVisibilityChanged,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(),
                             icon: Icon(
-                              _isBalanceVisible
+                              isBalanceVisible
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               color: Colors.white,
@@ -74,17 +70,15 @@ class _BalanceCardState extends State<BalanceCard> {
                           ),
                         ],
                       ),
-
                       const SizedBox(height: 3),
-
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          _isBalanceVisible
-                              ? '₦${widget.balance.toStringAsFixed(2)}'
+                          isBalanceVisible
+                              ? '₦${balance.toStringAsFixed(2)}'
                               : '₦ ••••••••',
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: Colors.white,
                             fontSize: 25,
                             fontWeight: FontWeight.w800,
@@ -96,14 +90,12 @@ class _BalanceCardState extends State<BalanceCard> {
                   ),
                 ),
               ),
-
               const SizedBox(width: 8),
-
               Flexible(
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: FilledButton.icon(
-                    onPressed: () {},
+                    onPressed: onAddMoneyPressed,
                     icon: const Icon(Icons.add_rounded, size: 16),
                     label: const FittedBox(
                       fit: BoxFit.scaleDown,

@@ -1,14 +1,113 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:hyell_wallet/core/constants/app_colors.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 
 import '../data/data_plan.dart';
-import '../security/setup_pin_screen.dart';
-import '../security/enter_pin_screen.dart';
 import '../data/data_history_screen.dart';
+import 'data_service.dart';
 
 import '../../widgets/enter_pin_sheet.dart';
 import '../../models/transaction_model.dart';
+import '../../widgets/hyell_loader.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
+
+import '../../services/auth_service.dart';
+import '../security/transaction_pin_setup_screen.dart';
+
+import '../../screens/home/widgets/marketing_campaign_banner.dart';
+
+import 'package:hyell_wallet/services/transaction_service.dart';
+import 'package:hyell_wallet/screens/transaction/transaction_result_screen.dart';
+
+String? detectNigerianNetwork(String number) {
+  // Only accept Nigerian local mobile numbers.
+  if (number.length != 11 || !RegExp(r'^0[0-9]{10}$').hasMatch(number)) {
+    return null;
+  }
+
+  // 0702 has multiple allocations, so check its
+  // five-digit ranges before checking normal prefixes.
+  if (number.startsWith('07025') || number.startsWith('07026')) {
+    return 'MTN';
+  }
+
+  // Other 0702 allocations are not classified as MTN.
+  if (number.startsWith('0702')) {
+    return null;
+  }
+
+  const Map<String, List<String>> networkPrefixes = {
+    'MTN': [
+      '0703',
+      '0704',
+      '0706',
+      '0707',
+      '0803',
+      '0806',
+      '0810',
+      '0813',
+      '0814',
+      '0816',
+      '0903',
+      '0906',
+      '0913',
+      '0916',
+    ],
+
+    'Airtel': [
+      '0701',
+      '0708',
+      '0802',
+      '0808',
+      '0812',
+      '0901',
+      '0902',
+      '0904',
+      '0907',
+      '0911',
+      '0912',
+    ],
+
+    'Glo': ['0705', '0805', '0807', '0811', '0815', '0905', '0915'],
+
+    // T2mobile is the successor brand to 9mobile.
+    'T2mobile': ['0809', '0817', '0818', '0908', '0909'],
+  };
+
+  final prefix = number.substring(0, 4);
+
+  for (final entry in networkPrefixes.entries) {
+    if (entry.value.contains(prefix)) {
+      return entry.key;
+    }
+  }
+
+  return null;
+}
+
+String? validateDataPhoneNumber(String number, String network) {
+  if (number.length != 11) {
+    return 'Phone number must contain exactly 11 digits.';
+  }
+
+  if (!number.startsWith('0')) {
+    return 'Enter a valid Nigerian phone number.';
+  }
+
+  final detectedNetwork = detectNigerianNetwork(number);
+
+  if (detectedNetwork == null) {
+    return 'We could not identify this number’s network.';
+  }
+
+  if (detectedNetwork.toLowerCase() != network.toLowerCase()) {
+    return 'This number appears to belong to $detectedNetwork, not $network.';
+  }
+
+  return null;
+}
 
 class DataScreen extends StatefulWidget {
   final bool isClaimingBonus;
@@ -20,30 +119,228 @@ class DataScreen extends StatefulWidget {
 
 class _DataScreenState extends State<DataScreen> {
   String? selectedNetwork;
-  String selectedCategory = 'Hot';
   String? selectedPlanId;
   String phoneNumber = '';
+  String selectedPlanCategory = 'All';
+
+  List<DataPlan> plans = [];
+  bool isLoadingPlans = true;
+  String? plansError;
+
+  String? _idempotencyKey;
+  String? _idempotencyRequest;
 
   DataPlan? get selectedPlan {
-    if (selectedPlanId == null) {
-      return null;
+    if (selectedPlanId == null) return null;
+
+    for (final plan in plans) {
+      if (plan.id == selectedPlanId) return plan;
     }
 
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPlans();
+  }
+
+  Future<void> _loadPlans() async {
+    setState(() {
+      isLoadingPlans = true;
+      plansError = null;
+    });
+
     try {
-      return dataPlans.firstWhere((plan) => plan.id == selectedPlanId);
-    } catch (_) {
-      return null;
+      final result = await DataService.getCatalogue();
+
+      debugPrint('HYELL CATALOGUE COUNT: ${result.length}');
+
+      for (final plan in result) {
+        debugPrint(
+          'PLAN: ${plan.data} | NETWORK: ${plan.network} | '
+          'ACTIVE: ${plan.isActive} | PRICE: ${plan.price}',
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        plans = result.where((plan) => plan.isActive).toList();
+        isLoadingPlans = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        plansError = e.toString().replaceFirst('Exception: ', '');
+        isLoadingPlans = false;
+      });
     }
   }
 
-  final List<String> categories = [
-    'Hot',
-    'Daily',
-    'Weekly',
-    'Monthly',
-    'SME',
-    'Gifting',
-  ];
+  Future<void> _openTransactionResult(String reference) async {
+    if (!mounted) return;
+
+    WalletTransactionItem? transaction;
+
+    // Allow a short time for the backend transaction record
+    // to become available in transaction history.
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final transactions = await TransactionService.getTransactions();
+
+        for (final item in transactions) {
+          if (item.reference.trim() == reference.trim()) {
+            transaction = item;
+            break;
+          }
+        }
+
+        if (transaction != null) break;
+      } catch (e) {
+        debugPrint('HYELL: Could not fetch transaction: $e');
+      }
+
+      if (attempt < 2) {
+        await Future.delayed(const Duration(milliseconds: 700));
+      }
+    }
+
+    if (!mounted) return;
+
+    if (transaction == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your transaction was submitted, but its receipt is not available yet. Check your transaction history.',
+          ),
+          duration: Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransactionResultScreen(transaction: transaction!),
+      ),
+    );
+  }
+
+  Future<void> _confirmPurchase(DataPlan plan) async {
+    // 1. Validate the recipient's phone number and network.
+    final validationError = validateDataPhoneNumber(
+      phoneNumber.trim(),
+      selectedNetwork ?? '',
+    );
+
+    if (validationError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(validationError), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    // 2. Ensure the user has configured a transaction PIN.
+    try {
+      final pinSetupCompleted = await _ensureTransactionPin();
+
+      if (!pinSetupCompleted || !mounted) return;
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+
+      return;
+    }
+
+    // 3. Request the transaction PIN.
+    final transactionPin = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const EnterPinSheet(),
+    );
+
+    if (!mounted || transactionPin == null) return;
+
+    // 4. Generate or reuse the idempotency key.
+    // This prevents duplicate purchases if the request is retried.
+    final requestIdentity = '${plan.id}|${phoneNumber.trim()}';
+
+    if (_idempotencyRequest != requestIdentity || _idempotencyKey == null) {
+      _idempotencyRequest = requestIdentity;
+      _idempotencyKey = DataService.newIdempotencyKey();
+    }
+
+    try {
+      // 5. Submit the purchase to the backend.
+      final result = await DataService.purchase(
+        planId: plan.id,
+        phoneNumber: phoneNumber.trim(),
+        transactionPin: transactionPin,
+        idempotencyKey: _idempotencyKey!,
+      );
+
+      if (!mounted) return;
+
+      final status = result.status.toLowerCase().trim();
+
+      // 6. Handle successful purchases.
+      if (status == 'completed' ||
+          status == 'successful' ||
+          status == 'success') {
+        _idempotencyKey = null;
+        _idempotencyRequest = null;
+
+        await _openTransactionResult(result.reference);
+      }
+      // 7. Handle pending purchases.
+      else if (status == 'pending') {
+        // Keep the idempotency key while pending.
+        // Do not generate a new key for the same purchase.
+        await _openTransactionResult(result.reference);
+      }
+      // 8. Handle failed purchases.
+      else if (status == 'failed') {
+        _idempotencyKey = null;
+        _idempotencyRequest = null;
+
+        await _openTransactionResult(result.reference);
+      }
+      // 9. Handle any other unexpected status safely.
+      else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Transaction status: ${result.status}. '
+              'Please check your transaction history.',
+            ),
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      // IMPORTANT:
+      // Keep the same idempotency key after a timeout or connection error.
+      // The backend/provider may have processed the purchase already.
+      // Reusing the key prevents accidental duplicate purchases.
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -106,26 +403,7 @@ class _DataScreenState extends State<DataScreen> {
               // ======================================================
               // Banner
               // =========================================================
-              AspectRatio(
-                aspectRatio: 2.8,
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryDark,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-
-                  alignment: Alignment.center,
-                  child: Text(
-                    'Mobile Data',
-                    style: TextStyle(
-                      color: colors.onPrimary,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
+              const DataScreenCampaignBanner(),
 
               const SizedBox(height: 22),
               // ======================================================
@@ -230,24 +508,24 @@ class _DataScreenState extends State<DataScreen> {
                   )
                 else
                   _DataPlansSection(
-                    selectedNetwork: selectedNetwork!,
-                    selectedCategory: selectedCategory,
-                    onCategorySelected: (category) {
+                    selectedCategory: selectedPlanCategory,
+                    onCategoryChanged: (category) {
                       setState(() {
-                        selectedCategory = category;
+                        selectedPlanCategory = category;
                         selectedPlanId = null;
                       });
                     },
+                    selectedNetwork: selectedNetwork!,
+                    plans: plans,
                     selectedPlanId: selectedPlanId,
+                    isLoading: isLoadingPlans,
+                    error: plansError,
+                    onRetry: _loadPlans,
                     onPlanSelected: (planId) {
+                      final plan = plans.firstWhere((p) => p.id == planId);
                       setState(() {
                         selectedPlanId = planId;
                       });
-
-                      final plan = dataPlans.firstWhere(
-                        (plan) => plan.id == planId,
-                      );
-
                       _showPurchaseSheet(context, plan);
                     },
                   ),
@@ -280,11 +558,35 @@ class _DataScreenState extends State<DataScreen> {
               phoneNumber: phoneNumber,
               plan: plan,
               scrollController: scrollController,
+              onConfirm: () => _confirmPurchase(plan),
             );
           },
         );
       },
     );
+  }
+
+  Future<bool> _ensureTransactionPin() async {
+    final hasPin = await AuthService.hasTransactionPin();
+
+    if (hasPin) return true;
+    if (!mounted) return false;
+
+    final profile = await AuthService.getMe();
+    final phone = profile['phone']?.toString() ?? '';
+
+    if (phone.isEmpty) {
+      throw Exception('Could not find your registered phone number.');
+    }
+
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransactionPinSetupScreen(phone: phone),
+      ),
+    );
+
+    return result == true;
   }
 }
 
@@ -293,12 +595,14 @@ class _PurchaseBottomSheet extends StatelessWidget {
   final String phoneNumber;
   final DataPlan plan;
   final ScrollController scrollController;
+  final Future<void> Function() onConfirm;
 
   const _PurchaseBottomSheet({
     required this.network,
     required this.phoneNumber,
     required this.plan,
     required this.scrollController,
+    required this.onConfirm,
   });
 
   @override
@@ -403,17 +707,7 @@ class _PurchaseBottomSheet extends StatelessWidget {
                   ? null
                   : () async {
                       Navigator.pop(context);
-
-                      final pinConfirmed = await showModalBottomSheet<bool>(
-                        context: context,
-                        isScrollControlled: true,
-                        backgroundColor: Colors.transparent,
-                        builder: (_) => const EnterPinSheet(),
-                      );
-
-                      if (pinConfirmed == true) {
-                        // Actual purchase logic will come here later.
-                      }
+                      await onConfirm();
                     },
               child: const Text(
                 'Confirm',
@@ -654,52 +948,82 @@ class _PhoneNumberField extends StatefulWidget {
 class _PhoneNumberFieldState extends State<_PhoneNumberField> {
   final TextEditingController _phoneController = TextEditingController();
 
+  static const String _savedPhoneKey = 'hyell_last_data_phone';
+
   @override
   void initState() {
     super.initState();
 
-    _phoneController.addListener(() {
-      widget.onChanged(_phoneController.text);
+    _phoneController.addListener(_handlePhoneChange);
+
+    _restoreLastNumber();
+  }
+
+  Future<void> _restoreLastNumber() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedNumber = prefs.getString(_savedPhoneKey);
+
+    if (!mounted || savedNumber == null || _phoneController.text.isNotEmpty) {
+      return;
+    }
+
+    _phoneController.text = savedNumber;
+  }
+
+  void _handlePhoneChange() {
+    final number = _phoneController.text;
+
+    widget.onChanged(number);
+
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setString(_savedPhoneKey, number);
     });
   }
 
-  Future<void> _pickContact() async {
-    print('Opening contacts...');
+  String _normalizePhoneNumber(String value) {
+    String digits = value.replaceAll(RegExp(r'\D'), '');
 
+    if (digits.startsWith('234') && digits.length == 13) {
+      digits = '0${digits.substring(3)}';
+    } else if (digits.length == 10) {
+      digits = '0$digits';
+    }
+
+    if (digits.length > 11) {
+      digits = digits.substring(0, 11);
+    }
+
+    return digits;
+  }
+
+  Future<void> _pickContact() async {
     final permission = await FlutterContacts.permissions.request(
       PermissionType.read,
     );
 
-    print('Contacts permission: $permission');
+    if (permission != PermissionStatus.granted) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Contact permission is required.')),
+      );
+      return;
+    }
 
     final contact = await FlutterContacts.native.showPicker(
       properties: {ContactProperty.phone},
     );
 
-    print('Contact returned: $contact');
-
-    if (!mounted || contact == null) {
-      print('No contact returned');
+    if (!mounted || contact == null || contact.phones.isEmpty) {
       return;
     }
 
-    print('Contact name: ${contact.displayName}');
-    print('Number of phones: ${contact.phones.length}');
-
-    if (contact.phones.isEmpty) {
-      print('This contact has no phone number');
-      return;
-    }
-
-    print('Selected contact number: ${contact.phones.first.number}');
-
-    _phoneController.text = contact.phones.first.number;
-
-    print('Number placed in controller: ${_phoneController.text}');
+    _phoneController.text = _normalizePhoneNumber(contact.phones.first.number);
   }
 
   @override
   void dispose() {
+    _phoneController.removeListener(_handlePhoneChange);
     _phoneController.dispose();
     super.dispose();
   }
@@ -707,12 +1031,24 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final number = _phoneController.text;
+
+    final error = number.isEmpty
+        ? null
+        : validateDataPhoneNumber(number, widget.network);
 
     return TextField(
       controller: _phoneController,
       keyboardType: TextInputType.phone,
+      maxLength: 11,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(11),
+      ],
       decoration: InputDecoration(
-        hintText: 'Enter phone number',
+        hintText: 'Enter 11-digit phone number',
+        counterText: '',
+        errorText: error,
 
         prefixIcon: Padding(
           padding: const EdgeInsets.all(10),
@@ -724,7 +1060,6 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
           icon: Icon(Icons.contacts_outlined, color: AppColors.primaryDark),
         ),
 
-        // ...the rest of your decoration
         filled: true,
         fillColor: colors.surface,
 
@@ -781,30 +1116,115 @@ class _NetworkLogo extends StatelessWidget {
 
 class _DataPlansSection extends StatelessWidget {
   final String selectedNetwork;
-  final String selectedCategory;
-  final void Function(String) onCategorySelected;
+  final List<DataPlan> plans;
   final String? selectedPlanId;
   final ValueChanged<String> onPlanSelected;
+  final bool isLoading;
+  final String? error;
+  final VoidCallback onRetry;
+  final String selectedCategory;
+  final ValueChanged<String> onCategoryChanged;
 
   const _DataPlansSection({
     required this.selectedNetwork,
-    required this.selectedCategory,
-    required this.onCategorySelected,
+    required this.plans,
     required this.selectedPlanId,
     required this.onPlanSelected,
+    required this.isLoading,
+    required this.error,
+    required this.onRetry,
+    required this.selectedCategory,
+    required this.onCategoryChanged,
   });
+
+  bool _matchesCategory(DataPlan plan) {
+    final category = plan.category.trim().toLowerCase();
+
+    final validity = plan.validity.trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]'),
+      '',
+    );
+
+    switch (selectedCategory) {
+      case 'Hot':
+        return plan.isHot;
+
+      case 'Recommended':
+        return plan.isRecommended;
+
+      case 'Daily':
+        return ['daily', '1day', '24hours', '1d'].contains(validity);
+
+      case 'Weekly':
+        return ['weekly', '7days', '1week', '7d', '1w'].contains(validity);
+
+      case 'Monthly':
+        return ['monthly', '30days', '1month', '30d', '1m'].contains(validity);
+
+      case 'SME':
+        return category == 'sme';
+
+      case 'Gifting':
+        return category == 'gifting';
+
+      case 'Regular':
+        return category == 'regular';
+
+      default:
+        return true;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final categories = ['Hot', 'Daily', 'Weekly', 'Monthly', 'SME', 'Gifting'];
+    final selected = selectedNetwork.trim().toLowerCase();
 
-    // Get only plans belonging to the selected network.
-    final plans = dataPlans.where((plan) {
-      return plan.network == selectedNetwork &&
-          plan.category == selectedCategory &&
-          plan.isActive;
-    }).toList();
+    final networkPlans = plans
+        .where((plan) {
+          final providerNetwork = plan.network.trim().toLowerCase();
+
+          if (!plan.isActive) return false;
+
+          switch (selected) {
+            case 'mtn':
+              return providerNetwork == 'mtn' ||
+                  providerNetwork.startsWith('mtn-');
+
+            case 'airtel':
+              return providerNetwork == 'airtel' ||
+                  providerNetwork.startsWith('airtel-');
+
+            case 'glo':
+              return providerNetwork == 'glo' ||
+                  providerNetwork.startsWith('glo-');
+
+            case 't2mobile':
+            case 't2':
+              return providerNetwork == 't2' ||
+                  providerNetwork == 't2mobile' ||
+                  providerNetwork.startsWith('t2-') ||
+                  providerNetwork == '9mobile' ||
+                  providerNetwork.startsWith('9mobile-');
+
+            default:
+              return providerNetwork == selected;
+          }
+        })
+        .where(_matchesCategory)
+        .toList();
+
+    const categories = [
+      'All',
+      'Hot',
+      'Daily',
+      'Weekly',
+      'Monthly',
+      'SME',
+      'Gifting',
+      'Recommended',
+      'Regular',
+    ];
 
     return Container(
       width: double.infinity,
@@ -821,131 +1241,119 @@ class _DataPlansSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ============================================================
-          // TITLE
-          // ============================================================
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Data Plans',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-
-              IconButton(
-                onPressed: () {},
-                icon: Icon(Icons.grid_view_rounded, color: colors.primary),
-              ),
-
-              IconButton(
-                onPressed: () {},
-                icon: Icon(Icons.apps_rounded, color: colors.onSurfaceVariant),
-              ),
-            ],
+          Text(
+            '$selectedNetwork Data Plans',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
           ),
+          const SizedBox(height: 14),
 
-          const SizedBox(height: 8),
-
-          // ============================================================
-          // CATEGORIES
-          // ============================================================
-          SizedBox(
-            height: 42,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: categories.length,
-              separatorBuilder: (_, index) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final category = categories[index];
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: categories.map((category) {
                 final isSelected = selectedCategory == category;
 
-                return GestureDetector(
-                  onTap: () {
-                    onCategorySelected(category);
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(category),
+                    selected: isSelected,
+                    onSelected: (_) => onCategoryChanged(category),
+                    selectedColor: colors.primary.withValues(alpha: 0.15),
+                    labelStyle: TextStyle(
+                      color: isSelected ? colors.primary : colors.onSurface,
+                      fontWeight: FontWeight.w700,
                     ),
-                    decoration: BoxDecoration(
-                      color: isSelected ? colors.primary : colors.surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isSelected
-                            ? colors.primary
-                            : colors.outlineVariant,
-                      ),
+                    side: BorderSide(
+                      color: isSelected
+                          ? colors.primary
+                          : colors.outlineVariant,
                     ),
-                    child: Center(
-                      child: Text(
-                        category,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: isSelected
-                              ? colors.onPrimary
-                              : colors.onSurface,
-                        ),
-                      ),
-                    ),
+                    showCheckmark: false,
                   ),
                 );
-              },
+              }).toList(),
             ),
           ),
+
           const SizedBox(height: 16),
 
-          // ============================================================
-          // PLAN GRID
-          // ============================================================
-          if (plans.isEmpty)
+          if (isLoading)
+            SizedBox(
+              width: double.infinity,
+              height: 180,
+              child: Center(
+                child: HyellLoader(
+                  size: 82,
+                  showLabel: true,
+                  label: 'Loading data plans...',
+                ),
+              ),
+            )
+          else if (error != null)
+            SizedBox(
+              width: double.infinity,
+              height: 180,
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.wifi_off_rounded,
+                      size: 30,
+                      color: Colors.grey,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Unable to load data plans.',
+                      style: TextStyle(color: colors.onSurface),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: onRetry,
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (networkPlans.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 30),
-
               child: Center(
                 child: Text(
-                  'No data plans available',
-                  style: TextStyle(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  'No $selectedCategory plans available for $selectedNetwork.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.onSurface),
                 ),
               ),
             )
           else
             LayoutBuilder(
               builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final columns = width < 320 ? 2 : 3;
+                final columns = constraints.maxWidth < 320 ? 2 : 3;
 
                 return GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: plans.length,
-
+                  itemCount: networkPlans.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
                     crossAxisSpacing: 10,
                     mainAxisSpacing: 10,
                     childAspectRatio: 0.82,
                   ),
-
                   itemBuilder: (context, index) {
-                    final plan = plans[index];
+                    final plan = networkPlans[index];
 
                     return _DataPlanCard(
                       data: plan.data,
                       validity: plan.validity,
                       price: plan.price,
                       isSelected: selectedPlanId == plan.id,
-                      onTap: () {
-                        onPlanSelected(plan.id);
-                      },
+                      onTap: () => onPlanSelected(plan.id),
                     );
                   },
                 );
@@ -1181,7 +1589,7 @@ class _BonusClaimConfirmation extends StatelessWidget {
 
     return SafeArea(
       child: Container(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 160),
         decoration: BoxDecoration(
           color: colors.surface,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -1248,7 +1656,7 @@ class _BonusClaimConfirmation extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    '50MB • FREE',
+                    '50MB â€¢ FREE',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -1402,7 +1810,7 @@ class _BonusClaimSuccess extends StatelessWidget {
                   const SizedBox(height: 6),
 
                   Text(
-                    '50MB • FREE',
+                    '50MB â€¢ FREE',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
