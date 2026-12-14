@@ -2,6 +2,7 @@
 
 import 'paystack_checkout_screen.dart';
 import '../../services/deposit_service.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/hyell_loader.dart';
 
 class AddMoneyScreen extends StatefulWidget {
@@ -15,6 +16,33 @@ class _AddMoneyScreenState extends State<AddMoneyScreen> {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
   final _emailController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVerifiedEmail();
+  }
+
+  Future<void> _loadVerifiedEmail() async {
+    try {
+      final user = await AuthService.getMe();
+
+      if (!mounted) return;
+
+      final email = user['email']?.toString().trim() ?? '';
+      final isVerified = user['email_verified'] == true;
+
+      if (isVerified &&
+          email.isNotEmpty &&
+          _emailController.text.trim().isEmpty) {
+        setState(() {
+          _emailController.text = email;
+        });
+      }
+    } catch (_) {
+      // Allow manual email entry if profile loading fails.
+    }
+  }
 
   static const Color _green = Color(0xFF00C853);
 
