@@ -111,10 +111,19 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
   bool _processingDialogVisible = false;
   final TextEditingController _amountController = TextEditingController();
   @override
+  void initState() {
+    super.initState();
+    _loadRecentAirtimePurchases();
+  }
+
+  @override
   void dispose() {
     _amountController.dispose();
     super.dispose();
   }
+
+  List<WalletTransactionItem> recentAirtimePurchases = [];
+  bool isLoadingRecentAirtime = true;
 
   Future<bool> _ensureTransactionPin() async {
     final hasPin = await AuthService.hasTransactionPin();
@@ -212,6 +221,115 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
     }
 
     return null;
+  }
+
+  Future<void> _loadRecentAirtimePurchases() async {
+    try {
+      final transactions = await TransactionService.getTransactions();
+
+      final airtimeTransactions = transactions.where((transaction) {
+        final status = transaction.status.toLowerCase().trim();
+        final type = transaction.type.toLowerCase().trim();
+        final description = transaction.description.toLowerCase().trim();
+
+        final isSuccessful = [
+          'success',
+          'successful',
+          'completed',
+        ].contains(status);
+
+        final isAirtime =
+            type.contains('airtime') ||
+            description.contains('airtime') ||
+            description.contains('recharge') ||
+            description.contains('top up') ||
+            description.contains('topup');
+
+        return isSuccessful && isAirtime;
+      }).toList();
+
+      airtimeTransactions.sort((a, b) {
+        final dateA = a.createdAt;
+        final dateB = b.createdAt;
+
+        if (dateA == null && dateB == null) return 0;
+        if (dateA == null) return 1;
+        if (dateB == null) return -1;
+
+        return dateB.compareTo(dateA);
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        recentAirtimePurchases = airtimeTransactions.take(3).toList();
+        isLoadingRecentAirtime = false;
+      });
+    } catch (e) {
+      debugPrint('HYELL recent airtime error: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        isLoadingRecentAirtime = false;
+      });
+    }
+  }
+
+  String? _getTransactionNetwork(WalletTransactionItem transaction) {
+    final details =
+        '${transaction.provider ?? ''} '
+        '${transaction.description}';
+
+    final value = details.toLowerCase();
+
+    if (value.contains('mtn')) return 'MTN';
+    if (value.contains('airtel')) return 'Airtel';
+    if (value.contains('glo')) return 'Glo';
+
+    if (value.contains('t2mobile') ||
+        value.contains('t2 mobile') ||
+        value.contains('9mobile')) {
+      return 'T2mobile';
+    }
+
+    // Try identifying the network from the recipient number.
+    final recipient = transaction.recipient?.trim() ?? '';
+
+    return detectNigerianAirtimeNetwork(recipient);
+  }
+
+  Future<void> _repeatAirtimePurchase(WalletTransactionItem transaction) async {
+    final network = _getTransactionNetwork(transaction);
+    final phone = transaction.recipient?.trim() ?? '';
+
+    if (network == null || phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'We could not retrieve the network or phone number for this purchase.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final amount = transaction.amount.round();
+
+    if (amount < 50 || amount > 50000) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('hyell_last_airtime_phone', phone);
+
+    if (!mounted) return;
+
+    setState(() {
+      selectedNetwork = network;
+      phoneNumber = phone;
+      selectedAmount = amount;
+      _amountController.text = amount.toString();
+      amountError = null;
+    });
   }
 
   Future<void> _openAirtimeTransactionResult(String reference) async {
@@ -357,15 +475,14 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ========================================================
-              // Header
-              // ========================================================
-              Row(
+        child: Column(
+          children: [
+            // ========================================================
+            // FIXED HEADER - DOES NOT SCROLL
+            // ========================================================
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: Row(
                 children: [
                   IconButton(
                     onPressed: () {
@@ -404,166 +521,731 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+            ),
 
-              // ======================================================
-              // banner
-              // =========================================================
-              const AirtimeScreenCampaignBanner(),
+            // ========================================================
+            // SCROLLABLE CONTENT
+            // ========================================================
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // ======================================================
+                    // BANNER
+                    // ======================================================
+                    const AirtimeScreenCampaignBanner(),
 
-              const SizedBox(height: 22),
-              // =========================================================
-              // SelectNetwork
-              // =========================================================
-              Text(
-                'Select Network',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 12),
+                    const SizedBox(height: 22),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'MTN',
-                      isSelected: selectedNetwork == 'MTN',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'MTN';
-                        });
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'Airtel',
-                      isSelected: selectedNetwork == 'Airtel',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'Airtel';
-                        });
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'Glo',
-                      isSelected: selectedNetwork == 'Glo',
-                      onTap: (() {
-                        setState(() {
-                          selectedNetwork = 'Glo';
-                        });
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'T2mobile',
-                      isSelected: selectedNetwork == 'T2mobile',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'T2mobile';
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ),
-
-              // ===================================================
-              // Expanded
-              // ===================================================
-              if (selectedNetwork != null) ...[
-                const SizedBox(height: 18),
-                Text(
-                  'Phone number',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _PhoneNumberField(
-                  network: selectedNetwork!,
-                  onChanged: (value) {
-                    setState(() {
-                      phoneNumber = value;
-                    });
-                  },
-                ),
-              ],
-
-              // =================================================
-              // Airtime plans
-              // =================================================
-
-              // =================================================
-              // Airtime amount
-              // =================================================
-              if (selectedNetwork != null) ...[
-                const SizedBox(height: 22),
-
-                _AirtimeAmountSection(
-                  selectedAmount: selectedAmount,
-                  amountController: _amountController,
-
-                  onAmountSelected: (amount) {
-                    setState(() {
-                      selectedAmount = amount;
-                    });
-                  },
-
-                  onAmountError: (error) {
-                    setState(() {
-                      amountError = error;
-                    });
-                  },
-                ),
-              ],
-
-              if (selectedNetwork != null && phoneNumber.trim().isNotEmpty) ...[
-                const SizedBox(height: 20),
-
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: FilledButton(
-                    onPressed:
-                        selectedAmount != null &&
-                            selectedAmount! >= 50 &&
-                            selectedAmount! <= 50000 &&
-                            validateAirtimePhoneNumber(
-                                  phoneNumber.trim(),
-                                  selectedNetwork!,
-                                ) ==
-                                null
-                        ? () => _showAirtimePurchaseSheet(
-                            context,
-                            selectedAmount!,
-                          )
-                        : null,
-                    child: const Text(
-                      'Buy Airtime',
-                      style: TextStyle(
-                        fontSize: 15,
+                    // ======================================================
+                    // SELECT NETWORK
+                    // ======================================================
+                    Text(
+                      'Select Network',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
+
+                    const SizedBox(height: 12),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _NetworkTile(
+                            name: 'MTN',
+                            isSelected: selectedNetwork == 'MTN',
+                            onTap: () {
+                              setState(() {
+                                selectedNetwork = 'MTN';
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _NetworkTile(
+                            name: 'Airtel',
+                            isSelected: selectedNetwork == 'Airtel',
+                            onTap: () {
+                              setState(() {
+                                selectedNetwork = 'Airtel';
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _NetworkTile(
+                            name: 'Glo',
+                            isSelected: selectedNetwork == 'Glo',
+                            onTap: () {
+                              setState(() {
+                                selectedNetwork = 'Glo';
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _NetworkTile(
+                            name: 'T2mobile',
+                            isSelected: selectedNetwork == 'T2mobile',
+                            onTap: () {
+                              setState(() {
+                                selectedNetwork = 'T2mobile';
+                              });
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // ===================================================
+                    // RECENT AIRTIME + QUICK AIRTIME
+                    // ===================================================
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 400),
+                      reverseDuration: const Duration(milliseconds: 250),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) {
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.12),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: selectedNetwork == null
+                          ? Padding(
+                              key: const ValueKey('airtime-home-highlights'),
+                              padding: const EdgeInsets.only(top: 22),
+                              child: _AirtimeHomeHighlights(
+                                recentPurchases: recentAirtimePurchases,
+                                isLoadingRecent: isLoadingRecentAirtime,
+                                getNetwork: _getTransactionNetwork,
+                                onRecentTap: _repeatAirtimePurchase,
+                                onQuickAmountTap: (amount) {
+                                  setState(() {
+                                    selectedAmount = amount;
+                                    _amountController.text = amount.toString();
+                                    amountError = null;
+                                  });
+                                },
+                                selectedAmount: selectedAmount,
+                              ),
+                            )
+                          : const SizedBox(
+                              key: ValueKey('airtime-home-hidden'),
+                            ),
+                    ),
+
+                    // ===================================================
+                    // PHONE NUMBER
+                    // ===================================================
+                    if (selectedNetwork != null) ...[
+                      const SizedBox(height: 18),
+                      Text(
+                        'Phone number',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 10),
+                      _PhoneNumberField(
+                        network: selectedNetwork!,
+                        initialPhoneNumber: phoneNumber,
+                        onChanged: (value) {
+                          setState(() {
+                            phoneNumber = value;
+                          });
+                        },
+                      ),
+                    ],
+
+                    // =================================================
+                    // AIRTIME AMOUNT
+                    // =================================================
+                    if (selectedNetwork != null) ...[
+                      const SizedBox(height: 22),
+                      _AirtimeAmountSection(
+                        selectedAmount: selectedAmount,
+                        amountController: _amountController,
+                        onAmountSelected: (amount) {
+                          setState(() {
+                            selectedAmount = amount;
+                          });
+                        },
+                        onAmountError: (error) {
+                          setState(() {
+                            amountError = error;
+                          });
+                        },
+                      ),
+                    ],
+
+                    // =================================================
+                    // BUY AIRTIME BUTTON
+                    // =================================================
+                    if (selectedNetwork != null &&
+                        phoneNumber.trim().isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: FilledButton(
+                          onPressed:
+                              selectedAmount != null &&
+                                  selectedAmount! >= 50 &&
+                                  selectedAmount! <= 50000 &&
+                                  validateAirtimePhoneNumber(
+                                        phoneNumber.trim(),
+                                        selectedNetwork!,
+                                      ) ==
+                                      null
+                              ? () => _showAirtimePurchaseSheet(
+                                  context,
+                                  selectedAmount!,
+                                )
+                              : null,
+                          child: const Text(
+                            'Buy Airtime',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AirtimeHomeHighlights extends StatelessWidget {
+  final List<WalletTransactionItem> recentPurchases;
+  final bool isLoadingRecent;
+  final String? Function(WalletTransactionItem) getNetwork;
+  final ValueChanged<WalletTransactionItem> onRecentTap;
+  final ValueChanged<int> onQuickAmountTap;
+  final int? selectedAmount;
+
+  const _AirtimeHomeHighlights({
+    required this.recentPurchases,
+    required this.isLoadingRecent,
+    required this.getNetwork,
+    required this.onRecentTap,
+    required this.onQuickAmountTap,
+    required this.selectedAmount,
+  });
+
+  static const Color _tile = Color(0xFF12543D);
+  static const Color _green = Color(0xFF00C853);
+  static const Color _brightGreen = Color(0xFF65FFA5);
+  static const Color _mutedGreen = Color(0xFFB9DCCB);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Compact layout for narrow phones.
+        final compact = constraints.maxWidth < 360;
+
+        final cardHeight = compact ? 240.0 : 250.0;
+        final cardPadding = compact ? 9.0 : 12.0;
+        final iconPadding = compact ? 7.0 : 9.0;
+        final spacing = compact ? 7.0 : 10.0;
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // RECENT AIRTIME
+            Expanded(
+              child: _AnimatedHighlightCard(
+                delay: 0,
+                child: Container(
+                  height: cardHeight,
+                  padding: EdgeInsets.all(cardPadding),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF0B5037),
+                        Color(0xFF073D2B),
+                        Color(0xFF052C20),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: _brightGreen.withValues(alpha: 0.28),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _green.withValues(alpha: 0.17),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: EdgeInsets.all(iconPadding),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF00E676), Color(0xFF00A844)],
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.history_rounded,
+                              color: Colors.white,
+                              size: compact ? 16 : 19,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          const Expanded(
+                            child: Text(
+                              'Recent',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: spacing),
+                      const Text(
+                        'Recharge again',
+                        style: TextStyle(color: _mutedGreen, fontSize: 10),
+                      ),
+                      SizedBox(height: spacing),
+
+                      Expanded(
+                        child: isLoadingRecent
+                            ? const Center(
+                                child: HyellLoader(size: 36, showLabel: false),
+                              )
+                            : recentPurchases.isEmpty
+                            ? Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.phone_android_rounded,
+                                      color: _brightGreen.withValues(
+                                        alpha: 0.8,
+                                      ),
+                                      size: 27,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'No recent recharges',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _mutedGreen,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Column(
+                                children: recentPurchases.take(2).map((
+                                  transaction,
+                                ) {
+                                  final network = getNetwork(transaction);
+                                  final phone =
+                                      transaction.recipient?.trim() ?? '';
+
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: ExpandedRecentAirtimeRow(
+                                      network: network ?? 'Airtime',
+                                      phone: phone,
+                                      amount: transaction.formattedAmount,
+                                      onTap: () => onRecentTap(transaction),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                      ),
+
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.touch_app_rounded,
+                            color: _brightGreen,
+                            size: 12,
+                          ),
+                          const SizedBox(width: 4),
+                          const Expanded(
+                            child: Text(
+                              'Tap to reuse',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _brightGreen,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_forward_rounded,
+                            color: _brightGreen.withValues(alpha: 0.8),
+                            size: 13,
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+            ),
+
+            const SizedBox(width: 10),
+
+            // QUICK AIRTIME / HYELL OFFERS
+            Expanded(
+              child: _AnimatedHighlightCard(
+                delay: 150,
+                child: Container(
+                  height: cardHeight,
+                  padding: EdgeInsets.all(cardPadding),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF0B5037),
+                        Color(0xFF073D2B),
+                        Color(0xFF052C20),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: _brightGreen.withValues(alpha: 0.28),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _green.withValues(alpha: 0.17),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: EdgeInsets.all(iconPadding),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF00E676), Color(0xFF00A844)],
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.bolt_rounded,
+                              color: Colors.white,
+                              size: compact ? 16 : 19,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          const Expanded(
+                            child: Text(
+                              'Quick Airtime',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: spacing),
+                      const Text(
+                        'Pick an amount',
+                        style: TextStyle(color: _mutedGreen, fontSize: 10),
+                      ),
+                      SizedBox(height: compact ? 7 : 17),
+
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            const amounts = [100, 200, 500, 1000];
+                            const gap = 7.0;
+                            final itemWidth = (box.maxWidth - gap) / 2;
+
+                            return Wrap(
+                              spacing: gap,
+                              runSpacing: compact ? 5 : 10,
+                              children: amounts.map((amount) {
+                                final isSelected = selectedAmount == amount;
+
+                                return SizedBox(
+                                  width: itemWidth,
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    decoration: BoxDecoration(
+                                      gradient: isSelected
+                                          ? const LinearGradient(
+                                              colors: [
+                                                Color(0xFF00E676),
+                                                Color(0xFF00B84A),
+                                              ],
+                                            )
+                                          : null,
+                                      color: isSelected ? null : _tile,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? _brightGreen
+                                            : _brightGreen.withValues(
+                                                alpha: 0.20,
+                                              ),
+                                      ),
+                                      boxShadow: isSelected
+                                          ? [
+                                              BoxShadow(
+                                                color: _green.withValues(
+                                                  alpha: 0.30,
+                                                ),
+                                                blurRadius: 10,
+                                              ),
+                                            ]
+                                          : [],
+                                    ),
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => onQuickAmountTap(amount),
+                                        child: Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            vertical: compact ? 7 : 12,
+                                            horizontal: 2,
+                                          ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Text(
+                                                  '₦$amount',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: isSelected
+                                                        ? const Color(
+                                                            0xFF073D2B,
+                                                          )
+                                                        : Colors.white,
+                                                  ),
+                                                ),
+                                                if (isSelected)
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(
+                                                      left: 3,
+                                                    ),
+                                                    child: Icon(
+                                                      Icons
+                                                          .check_circle_rounded,
+                                                      color: Color(0xFF073D2B),
+                                                      size: 12,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            );
+                          },
+                        ),
+                      ),
+
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.flash_on_rounded,
+                            color: _brightGreen,
+                            size: 12,
+                          ),
+                          const SizedBox(width: 4),
+                          const Expanded(
+                            child: Text(
+                              'Choose your amount',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _brightGreen,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class ExpandedRecentAirtimeRow extends StatelessWidget {
+  final String network;
+  final String phone;
+  final String amount;
+  final VoidCallback onTap;
+
+  const ExpandedRecentAirtimeRow({
+    super.key,
+    required this.network,
+    required this.phone,
+    required this.amount,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF12543D),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          height: 43,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: const Color(0xFF65FFA5).withValues(alpha: 0.10),
+            ),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.phone_android_rounded,
+                color: Color(0xFF65FFA5),
+                size: 15,
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      network,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      phone.isEmpty ? 'Phone unavailable' : phone,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFFB9DCCB),
+                        fontSize: 8,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 2),
+              Flexible(
+                child: Text(
+                  amount,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF65FFA5),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AnimatedHighlightCard extends StatelessWidget {
+  final Widget child;
+  final int delay;
+
+  const _AnimatedHighlightCard({required this.child, required this.delay});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 750 + delay),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, animatedChild) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 25 * (1 - value)),
+            child: Transform.scale(
+              scale: 0.94 + (0.06 * value),
+              child: animatedChild,
+            ),
+          ),
+        );
+      },
+      child: child,
     );
   }
 }
@@ -866,8 +1548,14 @@ class _NetworkTile extends StatelessWidget {
 class _PhoneNumberField extends StatefulWidget {
   final String network;
   final ValueChanged<String> onChanged;
+  final String initialPhoneNumber;
 
-  const _PhoneNumberField({required this.network, required this.onChanged});
+  const _PhoneNumberField({
+    super.key,
+    required this.network,
+    required this.onChanged,
+    this.initialPhoneNumber = '',
+  });
 
   @override
   State<_PhoneNumberField> createState() => _PhoneNumberFieldState();
@@ -877,10 +1565,11 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
   static const String _savedPhoneKey = 'hyell_last_airtime_phone';
 
   final TextEditingController _phoneController = TextEditingController();
-
   @override
   void initState() {
     super.initState();
+
+    _phoneController.text = widget.initialPhoneNumber;
     _restoreLastNumber();
   }
 

@@ -468,7 +468,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             LengthLimitingTextInputFormatter(10),
                           ],
                           decoration: _inputDecoration(
-                            hint: '8011112222',
+                            hint: '8111112222',
                             icon: Icons.phone_rounded,
                           ).copyWith(prefixText: '+234 '),
                           validator: NigerianPhone.validate,

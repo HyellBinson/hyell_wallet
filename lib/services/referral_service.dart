@@ -15,6 +15,8 @@ class ReferralCampaign {
   final String imageUrl;
   final String ctaText;
   final String ctaUrl;
+  final bool showOnDashboard;
+  final String dashboardDestination;
 
   const ReferralCampaign({
     required this.id,
@@ -24,6 +26,8 @@ class ReferralCampaign {
     required this.imageUrl,
     required this.ctaText,
     required this.ctaUrl,
+    this.showOnDashboard = false,
+    this.dashboardDestination = 'none',
   });
 
   static String _readString(
@@ -62,6 +66,13 @@ class ReferralCampaign {
         'ctaText',
       ], fallback: 'Learn More'),
       ctaUrl: _readString(json, ['cta_url', 'ctaUrl']),
+      showOnDashboard:
+          json['show_on_dashboard'] == true || json['showOnDashboard'] == true,
+
+      dashboardDestination: _readString(json, [
+        'dashboard_destination',
+        'dashboardDestination',
+      ], fallback: 'none'),
     );
   }
 }
@@ -164,6 +175,7 @@ class ReferralService {
 
       debugPrint('HYELL CAMPAIGN NAME: ${result.name}');
       debugPrint('HYELL CAMPAIGN IMAGE URL: ${result.imageUrl}');
+      debugPrint('HYELL CAMPAIGN DASHBOARD POPUP: ${result.showOnDashboard}');
 
       return result;
     } on TimeoutException {

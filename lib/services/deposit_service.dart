@@ -1,4 +1,5 @@
-﻿import 'dart:convert';
+﻿
+import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
@@ -69,13 +70,17 @@ class DepositService {
     required String amount,
     required String email,
   }) {
-    return _post('/payments/squad/deposit/initialize', {
+    return _post('/payments/deposit/initialize', {
       'amount': amount,
       'email': email,
     });
   }
 
-  static Future<Map<String, dynamic>> verify({required String reference}) {
-    return _post('/payments/squad/deposit/verify', {'reference': reference});
+  static Future<Map<String, dynamic>> verify({
+    required String reference,
+  }) {
+    return _post('/payments/deposit/verify', {
+      'reference': reference,
+    });
   }
 }

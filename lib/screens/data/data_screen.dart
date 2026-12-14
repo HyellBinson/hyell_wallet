@@ -21,6 +21,10 @@ import '../../screens/home/widgets/marketing_campaign_banner.dart';
 import 'package:hyell_wallet/services/transaction_service.dart';
 import 'package:hyell_wallet/screens/transaction/transaction_result_screen.dart';
 
+import '../../models/dynamic_ui_config.dart';
+import '../../services/dynamic_ui_service.dart';
+import '../../widgets/dynamic_component_renderer.dart';
+
 String? detectNigerianNetwork(String number) {
   // Only accept Nigerian local mobile numbers.
   if (number.length != 11 || !RegExp(r'^0[0-9]{10}$').hasMatch(number)) {
@@ -121,14 +125,21 @@ class _DataScreenState extends State<DataScreen> {
   String? selectedNetwork;
   String? selectedPlanId;
   String phoneNumber = '';
-  String selectedPlanCategory = 'All';
+  String selectedPlanCategory = 'Hot';
 
   List<DataPlan> plans = [];
+  List<WalletTransactionItem> recentDataPurchases = [];
+  bool isLoadingRecentPurchases = true;
   bool isLoadingPlans = true;
   String? plansError;
 
   String? _idempotencyKey;
   String? _idempotencyRequest;
+
+  DynamicUIConfig? _dynamicUIConfig;
+  bool _isLoadingDynamicUI = true;
+
+  bool _processingDialogVisible = false;
 
   DataPlan? get selectedPlan {
     if (selectedPlanId == null) return null;
@@ -143,7 +154,21 @@ class _DataScreenState extends State<DataScreen> {
   @override
   void initState() {
     super.initState();
+
     _loadPlans();
+    _loadRecentDataPurchases();
+    _loadDynamicUI();
+  }
+
+  Future<void> _loadDynamicUI() async {
+    final config = await DynamicUIService.loadConfig();
+
+    if (!mounted) return;
+
+    setState(() {
+      _dynamicUIConfig = config;
+      _isLoadingDynamicUI = false;
+    });
   }
 
   Future<void> _loadPlans() async {
@@ -180,14 +205,159 @@ class _DataScreenState extends State<DataScreen> {
     }
   }
 
+  String? _getTransactionNetwork(WalletTransactionItem transaction) {
+    final value = '${transaction.provider ?? ''} ${transaction.description}'
+        .toLowerCase();
+
+    if (value.contains('mtn')) return 'MTN';
+    if (value.contains('airtel')) return 'Airtel';
+    if (value.contains('glo')) return 'Glo';
+
+    if (value.contains('t2mobile') ||
+        value.contains('t2 mobile') ||
+        value.contains('9mobile')) {
+      return 'T2mobile';
+    }
+
+    return null;
+  }
+
+  Future<void> _repeatDataPurchase(WalletTransactionItem transaction) async {
+    final network = _getTransactionNetwork(transaction);
+    final recipient = transaction.recipient?.trim() ?? '';
+
+    if (network == null || recipient.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not identify the network or phone number for this purchase.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('hyell_last_data_phone', recipient);
+
+    if (!mounted) return;
+
+    setState(() {
+      selectedNetwork = network;
+      phoneNumber = recipient;
+      selectedPlanCategory = 'Hot';
+      selectedPlanId = null;
+    });
+  }
+
+  Future<void> _loadRecentDataPurchases() async {
+    try {
+      final transactions = await TransactionService.getTransactions();
+
+      final successfulDataPurchases = transactions.where((transaction) {
+        final status = transaction.status.toLowerCase().trim();
+
+        final isSuccessful = {
+          'completed',
+          'successful',
+          'success',
+        }.contains(status);
+
+        final searchable = '${transaction.type} ${transaction.description}'
+            .toLowerCase();
+
+        final isDataPurchase =
+            searchable.contains('data') || searchable.contains('bundle');
+
+        return isSuccessful && isDataPurchase;
+      }).toList();
+
+      successfulDataPurchases.sort((a, b) {
+        return (b.createdAt ?? DateTime(2000)).compareTo(
+          a.createdAt ?? DateTime(2000),
+        );
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        recentDataPurchases = successfulDataPurchases.take(3).toList();
+        isLoadingRecentPurchases = false;
+      });
+    } catch (e) {
+      debugPrint('HYELL: Could not load recent data purchases: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        isLoadingRecentPurchases = false;
+      });
+    }
+  }
+
+  void _selectHotDeal(DataPlan plan) {
+    setState(() {
+      selectedNetwork = plan.network;
+      selectedPlanCategory = 'Hot';
+      selectedPlanId = plan.id;
+    });
+  }
+
+  void _showProcessingLoader() {
+    if (!mounted || _processingDialogVisible) return;
+
+    _processingDialogVisible = true;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) {
+        return PopScope(
+          canPop: false,
+          child: Dialog(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HyellLoader(
+                    size: 76,
+                    showLabel: true,
+                    label: 'Processing your purchase...',
+                  ),
+                  SizedBox(height: 18),
+                  Text(
+                    'Please wait while we process your data purchase.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _hideProcessingLoader() {
+    if (!mounted || !_processingDialogVisible) return;
+
+    _processingDialogVisible = false;
+
+    Navigator.of(context, rootNavigator: true).pop();
+  }
+
   Future<void> _openTransactionResult(String reference) async {
     if (!mounted) return;
 
     WalletTransactionItem? transaction;
 
-    // Allow a short time for the backend transaction record
-    // to become available in transaction history.
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (int attempt = 0; attempt < 4; attempt++) {
       try {
         final transactions = await TransactionService.getTransactions();
 
@@ -203,18 +373,22 @@ class _DataScreenState extends State<DataScreen> {
         debugPrint('HYELL: Could not fetch transaction: $e');
       }
 
-      if (attempt < 2) {
+      if (attempt < 3) {
         await Future.delayed(const Duration(milliseconds: 700));
       }
     }
 
     if (!mounted) return;
 
+    // Hide loader before showing the result.
+    _hideProcessingLoader();
+
     if (transaction == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Your transaction was submitted, but its receipt is not available yet. Check your transaction history.',
+            'Your transaction was submitted, but its receipt is not '
+            'available yet. Please check your transaction history.',
           ),
           duration: Duration(seconds: 5),
         ),
@@ -231,7 +405,7 @@ class _DataScreenState extends State<DataScreen> {
   }
 
   Future<void> _confirmPurchase(DataPlan plan) async {
-    // 1. Validate the recipient's phone number and network.
+    // 1. Validate phone number and network.
     final validationError = validateDataPhoneNumber(
       phoneNumber.trim(),
       selectedNetwork ?? '',
@@ -244,7 +418,7 @@ class _DataScreenState extends State<DataScreen> {
       return;
     }
 
-    // 2. Ensure the user has configured a transaction PIN.
+    // 2. Ensure transaction PIN is configured.
     try {
       final pinSetupCompleted = await _ensureTransactionPin();
 
@@ -253,13 +427,15 @@ class _DataScreenState extends State<DataScreen> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          duration: const Duration(seconds: 3),
+        ),
       );
-
       return;
     }
 
-    // 3. Request the transaction PIN.
+    // 3. Request transaction PIN.
     final transactionPin = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -269,8 +445,7 @@ class _DataScreenState extends State<DataScreen> {
 
     if (!mounted || transactionPin == null) return;
 
-    // 4. Generate or reuse the idempotency key.
-    // This prevents duplicate purchases if the request is retried.
+    // 4. Generate or reuse idempotency key.
     final requestIdentity = '${plan.id}|${phoneNumber.trim()}';
 
     if (_idempotencyRequest != requestIdentity || _idempotencyKey == null) {
@@ -279,7 +454,9 @@ class _DataScreenState extends State<DataScreen> {
     }
 
     try {
-      // 5. Submit the purchase to the backend.
+      // 5. Submit PIN and purchase request.
+      _showProcessingLoader();
+
       final result = await DataService.purchase(
         planId: plan.id,
         phoneNumber: phoneNumber.trim(),
@@ -291,7 +468,7 @@ class _DataScreenState extends State<DataScreen> {
 
       final status = result.status.toLowerCase().trim();
 
-      // 6. Handle successful purchases.
+      // 6. Successful purchase.
       if (status == 'completed' ||
           status == 'successful' ||
           status == 'success') {
@@ -300,21 +477,21 @@ class _DataScreenState extends State<DataScreen> {
 
         await _openTransactionResult(result.reference);
       }
-      // 7. Handle pending purchases.
+      // 7. Pending purchase.
       else if (status == 'pending') {
-        // Keep the idempotency key while pending.
-        // Do not generate a new key for the same purchase.
         await _openTransactionResult(result.reference);
       }
-      // 8. Handle failed purchases.
+      // 8. Failed purchase.
       else if (status == 'failed') {
         _idempotencyKey = null;
         _idempotencyRequest = null;
 
         await _openTransactionResult(result.reference);
       }
-      // 9. Handle any other unexpected status safely.
+      // 9. Unexpected status.
       else {
+        _hideProcessingLoader();
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -328,18 +505,405 @@ class _DataScreenState extends State<DataScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      // IMPORTANT:
-      // Keep the same idempotency key after a timeout or connection error.
-      // The backend/provider may have processed the purchase already.
-      // Reusing the key prevents accidental duplicate purchases.
+      // IMPORTANT: Close the loader immediately on errors.
+      _hideProcessingLoader();
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
-          duration: const Duration(seconds: 5),
+          duration: const Duration(seconds: 3),
         ),
       );
     }
+  }
+
+  Widget _buildDynamicDataComponent(
+    DynamicComponentNode component,
+    Widget children,
+  ) {
+    final hasChildren = _dynamicUIConfig!.data.components.any(
+      (item) => item.parentId == component.id && item.visible,
+    );
+
+    switch (component.type) {
+      case 'data_header':
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            component.properties['title']?.toString() ?? component.label,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+        );
+
+      case 'data_history_button':
+        return Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DataHistoryScreen()),
+              );
+            },
+            child: Text(
+              component.properties['button_text']?.toString() ?? 'History',
+            ),
+          ),
+        );
+
+      case 'data_campaign_banner':
+        return const Padding(
+          padding: EdgeInsets.only(bottom: 22),
+          child: DataScreenCampaignBanner(),
+        );
+
+      case 'data_network_selector':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Select Network',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 12),
+            if (hasChildren) children else _buildDataNetworkTiles(),
+          ],
+        );
+
+      case 'data_network_mtn':
+        return _buildDataNetworkTile('MTN');
+
+      case 'data_network_airtel':
+        return _buildDataNetworkTile('Airtel');
+
+      case 'data_network_glo':
+        return _buildDataNetworkTile('Glo');
+
+      case 'data_network_t2':
+        return _buildDataNetworkTile('T2mobile');
+
+      case 'data_phone_section':
+        if (selectedNetwork == null) {
+          return const SizedBox.shrink();
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 18),
+            const Text(
+              'Phone number',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            if (hasChildren) children else _buildDataPhoneInput(),
+          ],
+        );
+
+      case 'data_phone_input':
+        return _buildDataPhoneInput();
+
+      case 'data_contacts_button':
+        // The contact picker is currently integrated into the phone field.
+        return const SizedBox.shrink();
+
+      case 'data_plan_section':
+        if (selectedNetwork == null || widget.isClaimingBonus) {
+          return const SizedBox.shrink();
+        }
+
+        return hasChildren ? children : _buildDataPlans();
+
+      case 'data_category_selector':
+        // Category selection is currently part of _DataPlansSection.
+        return const SizedBox.shrink();
+
+      case 'data_plan_grid':
+        return _buildDataPlans();
+
+      case 'data_plan_card':
+        // Individual plan cards are rendered by _DataPlansSection.
+        return const SizedBox.shrink();
+
+      case 'data_bonus_section':
+        if (!widget.isClaimingBonus || selectedNetwork == null) {
+          return const SizedBox.shrink();
+        }
+
+        return hasChildren ? children : _buildBonusClaimSection();
+
+      case 'data_bonus_claim_button':
+        return widget.isClaimingBonus && selectedNetwork != null
+            ? _buildBonusClaimSection()
+            : const SizedBox.shrink();
+
+      case 'data_purchase_summary':
+        final plan = selectedPlan;
+
+        if (plan == null) {
+          return const SizedBox.shrink();
+        }
+
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 12),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Selected plan: ${plan.data}'),
+              Text('Phone: $phoneNumber'),
+              Text('Price: ₦${plan.price}'),
+            ],
+          ),
+        );
+
+      case 'data_purchase_button':
+        final plan = selectedPlan;
+
+        return SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: plan == null
+                ? null
+                : () => _showPurchaseSheet(context, plan),
+            child: Text(
+              component.properties['button_text']?.toString() ?? 'Continue',
+            ),
+          ),
+        );
+
+      default:
+        return children;
+    }
+  }
+
+  Widget _buildDataNetworkTiles() {
+    return Row(
+      children: [
+        for (final network in ['MTN', 'Airtel', 'Glo', 'T2mobile']) ...[
+          if (network != 'MTN') const SizedBox(width: 6),
+          Expanded(child: _buildDataNetworkTile(network)),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDataNetworkTile(String network) {
+    return _NetworkTile(
+      name: network,
+      isSelected: selectedNetwork == network,
+      onTap: () {
+        setState(() {
+          selectedNetwork = network;
+        });
+      },
+    );
+  }
+
+  Widget _buildDataPhoneInput() {
+    if (selectedNetwork == null) {
+      return const SizedBox.shrink();
+    }
+
+    return _PhoneNumberField(
+      network: selectedNetwork!,
+      initialPhoneNumber: phoneNumber,
+      onChanged: (value) {
+        setState(() {
+          phoneNumber = value;
+        });
+      },
+    );
+  }
+
+  Widget _buildDataPlans() {
+    if (selectedNetwork == null) {
+      return const SizedBox.shrink();
+    }
+
+    return _DataPlansSection(
+      selectedCategory: selectedPlanCategory,
+      onCategoryChanged: (category) {
+        setState(() {
+          selectedPlanCategory = category;
+          selectedPlanId = null;
+        });
+      },
+      selectedNetwork: selectedNetwork!,
+      plans: plans,
+      selectedPlanId: selectedPlanId,
+      isLoading: isLoadingPlans,
+      error: plansError,
+      onRetry: _loadPlans,
+      onPlanSelected: (planId) {
+        final plan = plans.firstWhere((p) => p.id == planId);
+
+        setState(() {
+          selectedPlanId = planId;
+        });
+
+        _showPurchaseSheet(context, plan);
+      },
+    );
+  }
+
+  Widget _buildBonusClaimSection() {
+    return _BonusClaimSection(
+      phoneNumber: phoneNumber,
+      network: selectedNetwork!,
+    );
+  }
+
+  Widget _buildLegacyDataContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // CAMPAIGN BANNER
+        const DataScreenCampaignBanner(),
+
+        const SizedBox(height: 22),
+
+        // SELECT NETWORK
+        Text(
+          'Select Network',
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+        ),
+
+        const SizedBox(height: 12),
+
+        Row(
+          children: [
+            Expanded(
+              child: _NetworkTile(
+                name: 'MTN',
+                isSelected: selectedNetwork == 'MTN',
+                onTap: () {
+                  setState(() {
+                    selectedNetwork = 'MTN';
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _NetworkTile(
+                name: 'Airtel',
+                isSelected: selectedNetwork == 'Airtel',
+                onTap: () {
+                  setState(() {
+                    selectedNetwork = 'Airtel';
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _NetworkTile(
+                name: 'Glo',
+                isSelected: selectedNetwork == 'Glo',
+                onTap: () {
+                  setState(() {
+                    selectedNetwork = 'Glo';
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _NetworkTile(
+                name: 'T2mobile',
+                isSelected: selectedNetwork == 'T2mobile',
+                onTap: () {
+                  setState(() {
+                    selectedNetwork = 'T2mobile';
+                  });
+                },
+              ),
+            ),
+          ],
+        ),
+
+        // RECENT PURCHASES + HOT DATA DEALS
+        if (selectedNetwork == null && !widget.isClaimingBonus) ...[
+          const SizedBox(height: 22),
+          _DataHomeHighlights(
+            recentPurchases: recentDataPurchases,
+            hotDeals: plans
+                .where((plan) => plan.isHot && plan.isActive)
+                .toList(),
+            isLoadingRecent: isLoadingRecentPurchases,
+            onRecentTap: _repeatDataPurchase,
+            onHotDealTap: _selectHotDeal,
+          ),
+        ],
+
+        // PHONE NUMBER + DATA PLANS
+        if (selectedNetwork != null) ...[
+          const SizedBox(height: 18),
+
+          Text(
+            'Phone number',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+
+          const SizedBox(height: 10),
+
+          _PhoneNumberField(
+            network: selectedNetwork!,
+            initialPhoneNumber: phoneNumber,
+            onChanged: (value) {
+              setState(() {
+                phoneNumber = value;
+              });
+            },
+          ),
+
+          const SizedBox(height: 20),
+
+          if (widget.isClaimingBonus)
+            _BonusClaimSection(
+              phoneNumber: phoneNumber,
+              network: selectedNetwork!,
+            )
+          else
+            _DataPlansSection(
+              selectedCategory: selectedPlanCategory,
+              onCategoryChanged: (category) {
+                setState(() {
+                  selectedPlanCategory = category;
+                  selectedPlanId = null;
+                });
+              },
+              selectedNetwork: selectedNetwork!,
+              plans: plans,
+              selectedPlanId: selectedPlanId,
+              isLoading: isLoadingPlans,
+              error: plansError,
+              onRetry: _loadPlans,
+              onPlanSelected: (planId) {
+                final plan = plans.firstWhere((p) => p.id == planId);
+
+                setState(() {
+                  selectedPlanId = planId;
+                });
+
+                _showPurchaseSheet(context, plan);
+              },
+            ),
+        ],
+      ],
+    );
   }
 
   @override
@@ -348,16 +912,14 @@ class _DataScreenState extends State<DataScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // header
-              // ===============================================================
-              // Heder
-              // =============================================================
-              Row(
+        child: Column(
+          children: [
+            // ======================================================
+            // FIXED HEADER
+            // ======================================================
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: Row(
                 children: [
                   IconButton(
                     onPressed: () {
@@ -398,144 +960,29 @@ class _DataScreenState extends State<DataScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+            ),
 
-              // ======================================================
-              // Banner
-              // =========================================================
-              const DataScreenCampaignBanner(),
-
-              const SizedBox(height: 22),
-              // ======================================================
-              // Select Network
-              // =========================================================
-              Text(
-                'Select Network',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            // ======================================================
+            // SCROLLABLE CONTENT
+            // ======================================================
+            // ======================================================
+            // SCROLLABLE CONTENT
+            // ======================================================
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
+                child:
+                    _dynamicUIConfig != null &&
+                        _dynamicUIConfig!.data.components.isNotEmpty
+                    ? DynamicComponentRenderer(
+                        components: _dynamicUIConfig!.data.components,
+                        componentBuilder: _buildDynamicDataComponent,
+                        fallback: _buildLegacyDataContent(),
+                      )
+                    : _buildLegacyDataContent(),
               ),
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'MTN',
-                      isSelected: selectedNetwork == 'MTN',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'MTN';
-                        });
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'Airtel',
-                      isSelected: selectedNetwork == 'Airtel',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'Airtel';
-                        });
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'Glo',
-                      isSelected: selectedNetwork == 'Glo',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'Glo';
-                        });
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: _NetworkTile(
-                      name: 'T2mobile',
-                      isSelected: selectedNetwork == 'T2mobile',
-                      onTap: () {
-                        setState(() {
-                          selectedNetwork = 'T2mobile';
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ),
-
-              // ====================================================
-              // Phone number
-              // ======================================================
-              if (selectedNetwork != null) ...[
-                const SizedBox(height: 18),
-
-                Text(
-                  'Phone number',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-
-                const SizedBox(height: 10),
-
-                _PhoneNumberField(
-                  network: selectedNetwork!,
-                  onChanged: (value) {
-                    setState(() {
-                      phoneNumber = value;
-                    });
-                  },
-                ),
-
-                const SizedBox(height: 20),
-
-                if (widget.isClaimingBonus)
-                  _BonusClaimSection(
-                    phoneNumber: phoneNumber,
-                    network: selectedNetwork!,
-                  )
-                else
-                  _DataPlansSection(
-                    selectedCategory: selectedPlanCategory,
-                    onCategoryChanged: (category) {
-                      setState(() {
-                        selectedPlanCategory = category;
-                        selectedPlanId = null;
-                      });
-                    },
-                    selectedNetwork: selectedNetwork!,
-                    plans: plans,
-                    selectedPlanId: selectedPlanId,
-                    isLoading: isLoadingPlans,
-                    error: plansError,
-                    onRetry: _loadPlans,
-                    onPlanSelected: (planId) {
-                      final plan = plans.firstWhere((p) => p.id == planId);
-                      setState(() {
-                        selectedPlanId = planId;
-                      });
-                      _showPurchaseSheet(context, plan);
-                    },
-                  ),
-              ],
-
-              // ===========================================================
-              // Data Plans
-              // ===========================================================
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -587,6 +1034,530 @@ class _DataScreenState extends State<DataScreen> {
     );
 
     return result == true;
+  }
+}
+
+class _DataHomeHighlights extends StatelessWidget {
+  final List<WalletTransactionItem> recentPurchases;
+  final List<DataPlan> hotDeals;
+  final bool isLoadingRecent;
+  final ValueChanged<WalletTransactionItem> onRecentTap;
+  final ValueChanged<DataPlan> onHotDealTap;
+
+  const _DataHomeHighlights({
+    required this.recentPurchases,
+    required this.hotDeals,
+    required this.isLoadingRecent,
+    required this.onRecentTap,
+    required this.onHotDealTap,
+  });
+
+  String _networkName(WalletTransactionItem transaction) {
+    final value = '${transaction.provider ?? ''} ${transaction.description}'
+        .toLowerCase();
+
+    if (value.contains('mtn')) return 'MTN';
+    if (value.contains('airtel')) return 'Airtel';
+    if (value.contains('glo')) return 'Glo';
+
+    if (value.contains('t2mobile') ||
+        value.contains('t2 mobile') ||
+        value.contains('9mobile')) {
+      return 'T2mobile';
+    }
+
+    return 'Data purchase';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    final deals = [...hotDeals]..sort((a, b) => a.price.compareTo(b.price));
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // =========================================================
+        // RECENT DATA PURCHASES
+        // =========================================================
+        Expanded(
+          child: _DataAnimatedHighlightCard(
+            delay: 0,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 220),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    colors.surface,
+                    colors.primary.withValues(alpha: 0.09),
+                    colors.surface,
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: colors.primary.withValues(alpha: 0.28),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.primary.withValues(alpha: 0.10),
+                    blurRadius: 20,
+                    offset: const Offset(0, 7),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              colors.primary,
+                              colors.primary.withValues(alpha: 0.65),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: colors.primary.withValues(alpha: 0.25),
+                              blurRadius: 9,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.history_rounded,
+                          color: Colors.white,
+                          size: 19,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      const Expanded(
+                        child: Text(
+                          'Recent',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Text(
+                    'Buy again easily',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  if (isLoadingRecent)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 15),
+                      child: Center(
+                        child: HyellLoader(size: 38, showLabel: false),
+                      ),
+                    )
+                  else if (recentPurchases.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.wifi_rounded,
+                              size: 30,
+                              color: colors.primary.withValues(alpha: 0.65),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'No recent\npurchases yet',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 10,
+                                height: 1.4,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    ...recentPurchases.take(2).map((transaction) {
+                      final network = _networkName(transaction);
+                      final phone = transaction.recipient?.trim() ?? '';
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: colors.primary.withValues(alpha: 0.075),
+                          borderRadius: BorderRadius.circular(12),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => onRecentTap(transaction),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: colors.primary.withValues(
+                                        alpha: 0.13,
+                                      ),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Icon(
+                                      Icons.phone_android_rounded,
+                                      color: colors.primary,
+                                      size: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          network,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          phone.isEmpty
+                                              ? 'Number unavailable'
+                                              : phone,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          transaction.formattedAmount,
+                                          maxLines: 1,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w900,
+                                            color: colors.primary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.arrow_forward_ios_rounded,
+                                    size: 11,
+                                    color: colors.primary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+
+                  const SizedBox(height: 8),
+
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.touch_app_rounded,
+                        size: 12,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Tap to reuse',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(width: 10),
+
+        // =========================================================
+        // HOT DATA DEALS
+        // =========================================================
+        Expanded(
+          child: _DataAnimatedHighlightCard(
+            delay: 130,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 220),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    colors.surface,
+                    const Color(0xFFFF9800).withValues(alpha: 0.10),
+                    colors.surface,
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: const Color(0xFFFF9800).withValues(alpha: 0.35),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFF9800).withValues(alpha: 0.10),
+                    blurRadius: 20,
+                    offset: const Offset(0, 7),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFFF9800), Color(0xFFFF5722)],
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(
+                                0xFFFF5722,
+                              ).withValues(alpha: 0.25),
+                              blurRadius: 9,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.local_fire_department_rounded,
+                          color: Colors.white,
+                          size: 19,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      const Expanded(
+                        child: Text(
+                          'Hot Deals',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Text(
+                    'Popular data offers',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  if (deals.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 22),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.local_offer_rounded,
+                              size: 29,
+                              color: const Color(
+                                0xFFFF9800,
+                              ).withValues(alpha: 0.75),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'No hot deals\navailable',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 10,
+                                height: 1.4,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    ...deals.take(3).map((plan) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: const Color(
+                            0xFFFF9800,
+                          ).withValues(alpha: 0.09),
+                          borderRadius: BorderRadius.circular(12),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => onHotDealTap(plan),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(
+                                        0xFFFF9800,
+                                      ).withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: const Icon(
+                                      Icons.bolt_rounded,
+                                      color: Color(0xFFFF9800),
+                                      size: 16,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${plan.network} ${plan.data}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '₦${plan.price.toStringAsFixed(0)}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFFFF9800),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.arrow_forward_ios_rounded,
+                                    size: 11,
+                                    color: Color(0xFFFF9800),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+
+                  const SizedBox(height: 8),
+
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.bolt_rounded,
+                        size: 12,
+                        color: Color(0xFFFF9800),
+                      ),
+                      SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Tap to choose',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFFF9800),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ===============================================================
+// ANIMATED DATA HIGHLIGHT CARD
+// ===============================================================
+
+class _DataAnimatedHighlightCard extends StatelessWidget {
+  final Widget child;
+  final int delay;
+
+  const _DataAnimatedHighlightCard({required this.child, required this.delay});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 650 + delay),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 22 * (1 - value)),
+            child: Transform.scale(scale: 0.94 + (0.06 * value), child: child),
+          ),
+        );
+      },
+      child: child,
+    );
   }
 }
 
@@ -938,8 +1909,14 @@ class _NetworkTile extends StatelessWidget {
 class _PhoneNumberField extends StatefulWidget {
   final String network;
   final ValueChanged<String> onChanged;
+  final String initialPhoneNumber;
 
-  const _PhoneNumberField({required this.network, required this.onChanged});
+  const _PhoneNumberField({
+    required this.network,
+    required this.onChanged,
+    this.initialPhoneNumber = '',
+    super.key,
+  });
 
   @override
   State<_PhoneNumberField> createState() => _PhoneNumberFieldState();
@@ -953,6 +1930,10 @@ class _PhoneNumberFieldState extends State<_PhoneNumberField> {
   @override
   void initState() {
     super.initState();
+
+    if (widget.initialPhoneNumber.isNotEmpty) {
+      _phoneController.text = widget.initialPhoneNumber;
+    }
 
     _phoneController.addListener(_handlePhoneChange);
 

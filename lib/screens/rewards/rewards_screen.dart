@@ -8,6 +8,9 @@ import '../data/data_plan.dart';
 import '../data/data_screen.dart';
 import '../airtime/airtime_screen.dart';
 import 'referral_screen.dart';
+import '../../models/dynamic_ui_config.dart';
+import '../../services/dynamic_ui_service.dart';
+import '../../widgets/dynamic_component_renderer.dart';
 
 import '../../services/referral_service.dart';
 
@@ -21,6 +24,9 @@ class RewardsScreen extends StatefulWidget {
 class _RewardsScreenState extends State<RewardsScreen> {
   bool _isLoading = true;
   bool _isLoadingReferralDeals = true;
+
+  DynamicUIConfig? _dynamicUIConfig;
+  bool _isLoadingDynamicUI = true;
 
   String _selectedNetwork = 'MTN';
 
@@ -50,7 +56,9 @@ class _RewardsScreenState extends State<RewardsScreen> {
   @override
   void initState() {
     super.initState();
+
     _loadRewards();
+    _loadDynamicUI();
   }
 
   // --------------------------------------------------
@@ -135,6 +143,17 @@ class _RewardsScreenState extends State<RewardsScreen> {
         _isLoadingReferralDeals = false;
       });
     }
+  }
+
+  Future<void> _loadDynamicUI() async {
+    final config = await DynamicUIService.loadConfig();
+
+    if (!mounted) return;
+
+    setState(() {
+      _dynamicUIConfig = config;
+      _isLoadingDynamicUI = false;
+    });
   }
 
   Future<void> _refreshRewards() async {
@@ -581,8 +600,619 @@ class _RewardsScreenState extends State<RewardsScreen> {
   // BUILD
   // --------------------------------------------------
 
-  @override
-  Widget build(BuildContext context) {
+  Color _dynamicColor(dynamic value, Color fallback) {
+    if (value is! String || value.isEmpty) return fallback;
+
+    try {
+      final hex = value.replaceFirst('#', '');
+      if (hex.length != 6) return fallback;
+      return Color(int.parse('FF$hex', radix: 16));
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  String _dynamicText(
+    DynamicComponentNode component,
+    String key,
+    String fallback,
+  ) {
+    final value = component.properties[key];
+    return value == null || value.toString().isEmpty
+        ? fallback
+        : value.toString();
+  }
+
+  int _dynamicPlanIndex(DynamicComponentNode component) {
+    final components =
+        _dynamicUIConfig?.rewards.components
+            .where((item) => item.type == component.type)
+            .toList() ??
+        [];
+
+    return components.indexWhere((item) => item.id == component.id);
+  }
+
+  Widget _buildDynamicRewardsComponent(
+    DynamicComponentNode component,
+    Widget children,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final layout = component.layout;
+    final type = component.type;
+
+    final title = _dynamicText(component, 'title', component.label);
+    final subtitle = _dynamicText(component, 'subtitle', '');
+
+    final buttonText = _dynamicText(component, 'button_text', 'Continue');
+
+    final primary = _dynamicColor(
+      layout['background_color'],
+      AppColors.primary,
+    );
+
+    final textColor = _dynamicColor(layout['text_color'], colors.onSurface);
+
+    final padding = (layout['padding'] as num?)?.toDouble() ?? 12;
+    final margin = (layout['margin'] as num?)?.toDouble() ?? 0;
+    final radius = (layout['border_radius'] as num?)?.toDouble() ?? 16;
+    final height = (layout['height'] as num?)?.toDouble();
+    final width = (layout['width'] as num?)?.toDouble() ?? 100;
+    final opacity = ((layout['opacity'] as num?)?.toDouble() ?? 1).clamp(
+      0.0,
+      1.0,
+    );
+
+    final borderWidth = (layout['border_width'] as num?)?.toDouble() ?? 0;
+
+    final borderColor = _dynamicColor(
+      layout['border_color'],
+      colors.onSurface.withValues(alpha: 0.08),
+    );
+
+    final hasChildren = _dynamicUIConfig!.rewards.components.any(
+      (item) => item.visible && item.parentId == component.id,
+    );
+
+    final index = _dynamicPlanIndex(component);
+
+    Widget content;
+
+    switch (type) {
+      case 'rewards_header':
+        content = Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [AppColors.primary, AppColors.primaryDark],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(radius),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _dynamicText(component, 'eyebrow', 'HYELL REWARDS'),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 23,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              if (_dynamicText(component, 'description', '').isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  _dynamicText(component, 'description', ''),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+        );
+        break;
+
+      case 'rewards_refresh_button':
+        content = Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
+            onPressed: _refreshRewards,
+            tooltip: buttonText,
+            icon: const Icon(Icons.refresh_rounded),
+            color: AppColors.primary,
+          ),
+        );
+        break;
+
+      case 'referral_performance':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle(title, textColor),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (hasChildren)
+              children
+            else if (_isLoadingReferralDeals)
+              const Center(child: HyellLoader(size: 45))
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: _ReferralStatCard(
+                      title: 'Total',
+                      value: _totalReferrals,
+                      icon: Icons.people_alt_rounded,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ReferralStatCard(
+                      title: 'Deposited',
+                      value: _depositedReferrals,
+                      icon: Icons.account_balance_wallet_rounded,
+                      color: Colors.blue,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ReferralStatCard(
+                      title: 'Qualified',
+                      value: _qualifiedReferrals,
+                      icon: Icons.verified_rounded,
+                      color: Colors.orange,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        );
+        break;
+
+      case 'referral_stat_card':
+        final key = title.toLowerCase();
+        final value = key.contains('deposit')
+            ? _depositedReferrals
+            : key.contains('qualif') || key.contains('success')
+            ? _qualifiedReferrals
+            : _totalReferrals;
+
+        content = _ReferralStatCard(
+          title: title,
+          value: value,
+          icon: Icons.people_alt_rounded,
+          color: primary,
+        );
+        break;
+
+      case 'referral_stat_title':
+      case 'referral_stat_value':
+      case 'referral_list_header':
+      case 'section_title':
+      case 'text_label':
+      case 'screen_header':
+        content = Text(
+          type == 'referral_stat_value'
+              ? _dynamicText(component, 'value', '$_totalReferrals')
+              : title,
+          style: TextStyle(
+            color: textColor,
+            fontSize: (layout['font_size'] as num?)?.toDouble() ?? 15,
+            fontWeight: FontWeight.w900,
+          ),
+        );
+        break;
+
+      case 'referral_list':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (hasChildren)
+              children
+            else ...[
+              Row(
+                children: [
+                  Expanded(child: _sectionTitle(title, textColor)),
+                  TextButton(
+                    onPressed: _openAllReferrals,
+                    child: const Text('See All'),
+                  ),
+                ],
+              ),
+              if (_referrals.isEmpty)
+                _EmptyState(
+                  icon: Icons.people_outline_rounded,
+                  title: 'No referrals yet',
+                  subtitle: 'Invite friends to HYELL and track their progress.',
+                  buttonText: 'Refer Friends',
+                  onPressed: _openReferral,
+                )
+              else
+                ..._referrals.take(2).map((referral) {
+                  final deal = _findDealForReferral(referral);
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _ReferralUserCard(
+                      name: _referralName(referral),
+                      phone: _referralPhone(referral),
+                      referralStatus: _referralStatus(referral),
+                      dealStatus: deal == null ? 'no deal' : _dealStatus(deal),
+                      onBuyData:
+                          deal != null && _dealStatus(deal) == 'available'
+                          ? () => _openDataForReferral(referral)
+                          : null,
+                    ),
+                  );
+                }),
+            ],
+          ],
+        );
+        break;
+
+      case 'referral_user_card':
+        if (index >= 0 && index < _referrals.length) {
+          final referral = _referrals[index];
+          final deal = _findDealForReferral(referral);
+
+          content = _ReferralUserCard(
+            name: _referralName(referral),
+            phone: _referralPhone(referral),
+            referralStatus: _referralStatus(referral),
+            dealStatus: deal == null ? 'no deal' : _dealStatus(deal),
+            onBuyData: deal != null && _dealStatus(deal) == 'available'
+                ? () => _openDataForReferral(referral)
+                : null,
+          );
+        } else {
+          content = const SizedBox.shrink();
+        }
+        break;
+
+      case 'referral_list_see_all':
+        content = TextButton(
+          onPressed: _openAllReferrals,
+          child: Text(buttonText),
+        );
+        break;
+
+      case 'referral_data_deals':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle(title, textColor),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (hasChildren)
+              children
+            else
+              ..._allPlans
+                  .where((plan) => plan.hasReferralPrice)
+                  .take(2)
+                  .map(
+                    (plan) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _ReferralDealCard(
+                        plan: plan,
+                        onTap: () => _redeemReferralPlan(plan),
+                      ),
+                    ),
+                  ),
+          ],
+        );
+        break;
+
+      case 'referral_deal_card':
+        final plans = _allPlans.where((plan) => plan.hasReferralPrice).toList();
+
+        content = index >= 0 && index < plans.length
+            ? _ReferralDealCard(
+                plan: plans[index],
+                onTap: () => _redeemReferralPlan(plans[index]),
+              )
+            : const SizedBox.shrink();
+        break;
+
+      case 'referral_deal_redeem_button':
+        content = ElevatedButton(
+          onPressed: _availableReferralDeals.isEmpty
+              ? null
+              : () {
+                  final plans = _allPlans
+                      .where((plan) => plan.hasReferralPrice)
+                      .toList();
+                  if (plans.isNotEmpty) {
+                    _redeemReferralPlan(plans.first);
+                  }
+                },
+          child: Text(buttonText),
+        );
+        break;
+
+      case 'hot_data_deals':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: _sectionTitle(title, textColor)),
+                const Icon(
+                  Icons.local_fire_department_rounded,
+                  color: AppColors.primary,
+                ),
+              ],
+            ),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (hasChildren)
+              children
+            else
+              ..._selectedNetworkPlans
+                  .take(6)
+                  .map(
+                    (plan) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _HotDealCard(
+                        plan: plan,
+                        onTap: () => _showPlanDetails(plan),
+                      ),
+                    ),
+                  ),
+          ],
+        );
+        break;
+
+      case 'hot_deal_network_selector':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (title.isNotEmpty) ...[
+              Text(
+                title,
+                style: TextStyle(color: textColor, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Wrap(
+              spacing: 8,
+              children: _networks.map((network) {
+                return ChoiceChip(
+                  label: Text(network),
+                  selected: _selectedNetwork == network,
+                  onSelected: (_) {
+                    setState(() => _selectedNetwork = network);
+                  },
+                  selectedColor: AppColors.primary,
+                  labelStyle: TextStyle(
+                    color: _selectedNetwork == network
+                        ? Colors.white
+                        : textColor,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        );
+        break;
+
+      case 'hot_deal_card':
+        content = index >= 0 && index < _selectedNetworkPlans.length
+            ? _HotDealCard(
+                plan: _selectedNetworkPlans[index],
+                onTap: () => _showPlanDetails(_selectedNetworkPlans[index]),
+              )
+            : const SizedBox.shrink();
+        break;
+
+      case 'hot_deal_continue_button':
+        content = ElevatedButton(
+          onPressed: _selectedNetworkPlans.isEmpty
+              ? null
+              : () => _showPlanDetails(_selectedNetworkPlans.first),
+          child: Text(buttonText),
+        );
+        break;
+
+      case 'rewards_quick_actions':
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle(title, textColor),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (hasChildren)
+              children
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: _ShortcutCard(
+                      icon: Icons.wifi_rounded,
+                      title: 'Buy Data',
+                      subtitle: 'Explore data plans',
+                      onTap: _openData,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ShortcutCard(
+                      icon: Icons.phone_android_rounded,
+                      title: 'Buy Airtime',
+                      subtitle: 'Top up your line',
+                      onTap: _openAirtime,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        );
+        break;
+
+      case 'rewards_buy_data_button':
+        content = ElevatedButton.icon(
+          onPressed: _openData,
+          icon: const Icon(Icons.wifi_rounded),
+          label: Text(buttonText),
+        );
+        break;
+
+      case 'rewards_buy_airtime_button':
+        content = ElevatedButton.icon(
+          onPressed: _openAirtime,
+          icon: const Icon(Icons.phone_android_rounded),
+          label: Text(buttonText),
+        );
+        break;
+
+      case 'refer_and_earn_banner':
+        content = InkWell(
+          onTap: _openReferral,
+          borderRadius: BorderRadius.circular(radius),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: primary,
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+        break;
+
+      case 'refer_and_earn_button':
+        content = ElevatedButton(
+          onPressed: _openReferral,
+          child: Text(buttonText),
+        );
+        break;
+
+      default:
+        content = hasChildren
+            ? children
+            : title.isNotEmpty
+            ? Text(title, style: TextStyle(color: textColor))
+            : const SizedBox.shrink();
+    }
+
+    final alignment = switch (layout['alignment']?.toString()) {
+      'center' => Alignment.center,
+      'start' => Alignment.centerLeft,
+      'end' => Alignment.centerRight,
+      _ => Alignment.centerLeft,
+    };
+
+    final styled = Container(
+      width: double.infinity,
+      height: height != null && height > 0 ? height : null,
+      padding: EdgeInsets.all(padding),
+      decoration: BoxDecoration(
+        color: layout['background_color'] == null
+            ? null
+            : _dynamicColor(layout['background_color'], Colors.transparent),
+        borderRadius: BorderRadius.circular(radius),
+        border: borderWidth > 0
+            ? Border.all(color: borderColor, width: borderWidth)
+            : null,
+        boxShadow: layout['shadow'] == true
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.07),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : null,
+      ),
+      child: Align(alignment: alignment, child: content),
+    );
+
+    return Opacity(
+      opacity: opacity,
+      child: Transform.translate(
+        offset: Offset(
+          (layout['x_offset'] as num?)?.toDouble() ?? 0,
+          (layout['y_offset'] as num?)?.toDouble() ?? 0,
+        ),
+        child: Container(
+          margin: EdgeInsets.all(margin),
+          child: width < 100
+              ? FractionallySizedBox(
+                  widthFactor: (width / 100).clamp(0.1, 1.0),
+                  alignment: alignment,
+                  child: styled,
+                )
+              : styled,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLegacyRewards(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
@@ -1032,6 +1662,35 @@ class _RewardsScreenState extends State<RewardsScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final components = _dynamicUIConfig?.rewards.components ?? [];
+
+    if (_isLoadingDynamicUI || components.isEmpty) {
+      return _buildLegacyRewards(context);
+    }
+
+    return Scaffold(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: _refreshRewards,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 125),
+          child: SafeArea(
+            bottom: false,
+            child: DynamicComponentRenderer(
+              components: components,
+              fallback: _buildLegacyRewards(context),
+              componentBuilder: _buildDynamicRewardsComponent,
             ),
           ),
         ),

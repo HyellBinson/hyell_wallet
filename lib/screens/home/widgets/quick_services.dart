@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import '../../data/data_screen.dart';
 import '../../airtime/airtime_screen.dart';
 import '../../electricity/electricity_screen.dart';
-import '../../more/more_screen.dart';
 import '../../../core/constants/app_colors.dart';
 
 class QuickServices extends StatelessWidget {
-  const QuickServices({super.key});
+  final VoidCallback onOpenMore;
+
+  const QuickServices({super.key, required this.onOpenMore});
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +24,7 @@ class QuickServices extends StatelessWidget {
 
         Row(
           children: [
-            // All Services
+            // Data
             Expanded(
               child: _ServiceTile(
                 icon: Icons.wifi_rounded,
@@ -37,6 +38,7 @@ class QuickServices extends StatelessWidget {
             ),
             const SizedBox(width: 8),
 
+            // Airtime
             Expanded(
               child: _ServiceTile(
                 icon: Icons.phone_iphone_rounded,
@@ -50,6 +52,7 @@ class QuickServices extends StatelessWidget {
             ),
             const SizedBox(width: 8),
 
+            // Electricity
             Expanded(
               child: _ServiceTile(
                 icon: Icons.bolt_rounded,
@@ -65,16 +68,12 @@ class QuickServices extends StatelessWidget {
             ),
             const SizedBox(width: 8),
 
+            // More
             Expanded(
               child: _ServiceTile(
                 icon: Icons.apps_rounded,
                 title: 'More',
-
-                onTap: () {
-                  Navigator.of(
-                    context,
-                  ).push(MaterialPageRoute(builder: (_) => const MoreScreen()));
-                },
+                onTap: onOpenMore,
               ),
             ),
           ],

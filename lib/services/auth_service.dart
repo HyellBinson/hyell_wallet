@@ -367,16 +367,18 @@ class AuthService {
   }
 
   // ==========================================
-  // TRANSACTION PIN SETUP
+
+  // ==========================================
+  // TRANSACTION PIN SETUP - NO SMS OTP
   // ==========================================
 
-  static Future<void> requestTransactionPinOtp({
-    required String phone,
+  static Future<void> setupTransactionPin({
     required String loginPin,
+    required String transactionPin,
   }) async {
     await _authenticatedPost('/auth/transaction-pin/setup', {
-      'phone': NigerianPhone.toLocalFormat(phone),
       'login_pin': loginPin,
+      'transaction_pin': transactionPin,
     });
   }
 

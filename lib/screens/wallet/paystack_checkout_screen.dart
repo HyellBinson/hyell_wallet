@@ -1,4 +1,7 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class PaystackCheckoutScreen extends StatefulWidget {
@@ -25,9 +28,11 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent('Flutter;Webview')
       ..setBackgroundColor(const Color(0xFFFFFFFF))
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: _handleNavigation,
           onProgress: (progress) {
             if (!mounted) return;
 
@@ -57,8 +62,8 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
             setState(() {
               _isLoading = false;
               _error =
-                  'Unable to load Squad checkout. '
-                  'Please check your internet connection.';
+                  'Unable to load this checkout page. '
+                  'Please check your internet connection and try again.';
             });
           },
         ),
@@ -66,10 +71,97 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
       ..loadRequest(widget.checkoutUri);
   }
 
+  NavigationDecision _handleNavigation(NavigationRequest request) {
+    final uri = Uri.tryParse(request.url);
+
+    if (uri == null) {
+      return NavigationDecision.prevent;
+    }
+
+    // Only handle main-frame navigation for external apps.
+    if (!request.isMainFrame) {
+      return NavigationDecision.navigate;
+    }
+
+    final scheme = uri.scheme.toLowerCase();
+
+    final isWebUrl = scheme == 'http' || scheme == 'https';
+
+    // OPay may use HTTPS links that need to open outside the WebView.
+    final isOpayLink = _isOpayHost(uri.host);
+
+    // Keep ordinary Paystack checkout, bank and 3DS pages
+    // inside the WebView.
+    final shouldOpenExternally =
+        isOpayLink ||
+        (!isWebUrl &&
+            scheme != 'about' &&
+            scheme != 'data' &&
+            scheme != 'javascript' &&
+            scheme != 'blob' &&
+            scheme != 'file');
+
+    if (shouldOpenExternally) {
+      debugPrint(
+        'HYELL Checkout: External handoff '
+        '${uri.scheme}://${uri.host}',
+      );
+
+      unawaited(_openExternalApp(uri));
+
+      return NavigationDecision.prevent;
+    }
+
+    return NavigationDecision.navigate;
+  }
+
+  bool _isOpayHost(String host) {
+    final normalizedHost = host.toLowerCase();
+
+    const opayDomains = ['opay.com', 'opayweb.com'];
+
+    return opayDomains.any(
+      (domain) =>
+          normalizedHost == domain || normalizedHost.endsWith('.$domain'),
+    );
+  }
+
+  Future<void> _openExternalApp(Uri uri) async {
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!launched && mounted) {
+        _showExternalAppError();
+      }
+    } catch (e) {
+      debugPrint('HYELL Checkout external launch failed: $e');
+
+      if (mounted) {
+        _showExternalAppError();
+      }
+    }
+  }
+
+  void _showExternalAppError() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Could not open the payment app. '
+          'Please check that it is installed and try again.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Future<void> _reload() async {
     setState(() {
       _error = null;
       _isLoading = true;
+      _loadingProgress = 0;
     });
 
     await _controller.reload();
@@ -107,7 +199,6 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
                 backgroundColor: Colors.transparent,
                 minHeight: 3,
               ),
-
             if (_error != null)
               Expanded(
                 child: Center(
@@ -140,7 +231,6 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
               )
             else
               Expanded(child: WebViewWidget(controller: _controller)),
-
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -158,7 +248,7 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
                       Icon(Icons.lock_outline, size: 15, color: _green),
                       SizedBox(width: 6),
                       Text(
-                        'Secure payment powered by Squad',
+                        'Secure payment powered by Paystack',
                         style: TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                     ],
@@ -181,5 +271,3 @@ class _PaystackCheckoutScreenState extends State<PaystackCheckoutScreen> {
     );
   }
 }
-
-

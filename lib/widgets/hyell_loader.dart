@@ -75,7 +75,7 @@ class _HyellLoaderState extends State<HyellLoader>
               ScaleTransition(
                 scale: _pulseAnimation,
                 child: Image.asset(
-                  'assets/images/hyell_logo.png',
+                  'assets/images/hyell_logo_loader.png',
                   width: logoSize,
                   height: logoSize,
                   fit: BoxFit.contain,

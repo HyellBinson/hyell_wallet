@@ -34,6 +34,7 @@ class AirtimeScreenCampaignBanner extends StatelessWidget {
     return const _CampaignLoader(
       placement: 'airtime',
       subtitle: 'Discover exciting airtime deals!',
+      fallbackAspectRatio: 2.8,
     );
   }
 }
@@ -41,12 +42,16 @@ class AirtimeScreenCampaignBanner extends StatelessWidget {
 // ======================================================
 // SHARED CAMPAIGN LOADER
 // ======================================================
-
 class _CampaignLoader extends StatefulWidget {
   final String placement;
   final String subtitle;
+  final double fallbackAspectRatio;
 
-  const _CampaignLoader({required this.placement, required this.subtitle});
+  const _CampaignLoader({
+    required this.placement,
+    required this.subtitle,
+    this.fallbackAspectRatio = 2.8,
+  });
 
   @override
   State<_CampaignLoader> createState() => _CampaignLoaderState();
@@ -80,7 +85,11 @@ class _CampaignLoaderState extends State<_CampaignLoader> {
   @override
   Widget build(BuildContext context) {
     if (_campaign == null) {
-      return _CampaignFallback(subtitle: widget.subtitle);
+      return _CampaignFallback(
+        subtitle: widget.subtitle,
+        aspectRatio: widget.fallbackAspectRatio,
+        responsive: widget.placement == 'airtime',
+      );
     }
 
     return MarketingCampaignBanner(
@@ -96,8 +105,15 @@ class _CampaignLoaderState extends State<_CampaignLoader> {
 
 class _CampaignFallback extends StatefulWidget {
   final String subtitle;
+  final double aspectRatio;
+  final bool responsive;
 
-  const _CampaignFallback({super.key, required this.subtitle});
+  const _CampaignFallback({
+    super.key,
+    required this.subtitle,
+    this.aspectRatio = 2.8,
+    this.responsive = false,
+  });
 
   @override
   State<_CampaignFallback> createState() => _CampaignFallbackState();
@@ -142,87 +158,119 @@ class _CampaignFallbackState extends State<_CampaignFallback>
 
   @override
   Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: 2.8,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Color(0xFF00C853), Color(0xFF008C45), Color(0xFF006B35)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'HYELL OFFERS',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 2,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    const Text(
-                      'More Value.\nLess Spending.',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        height: 1.15,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      widget.subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 320.0;
+
+        final compact = widget.responsive && width < 360;
+
+        final calculatedHeight = width / widget.aspectRatio;
+
+        final bannerHeight =
+            widget.responsive && width < 320 && calculatedHeight < 150
+            ? 150.0
+            : calculatedHeight;
+
+        final horizontalPadding = compact ? 14.0 : 18.0;
+        final verticalPadding = compact ? 12.0 : 14.0;
+        final iconSize = compact ? 58.0 : 76.0;
+        final iconSizeValue = compact ? 32.0 : 42.0;
+        final headingSize = compact ? 17.0 : 19.0;
+
+        return SizedBox(
+          width: double.infinity,
+          height: bannerHeight,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    Color(0xFF00C853),
+                    Color(0xFF008C45),
+                    Color(0xFF006B35),
                   ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
               ),
-              const SizedBox(width: 8),
-              FadeTransition(
-                opacity: _fadeAnimation,
-                child: ScaleTransition(
-                  scale: _scaleAnimation,
-                  child: Container(
-                    width: 76,
-                    height: 76,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.16),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.3),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.local_offer_rounded,
-                      color: Colors.white,
-                      size: 42,
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontalPadding,
+                vertical: verticalPadding,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'HYELL OFFERS',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          'More Value.\nLess Spending.',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: headingSize,
+                            height: 1.15,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          widget.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
+                  SizedBox(width: compact ? 6 : 8),
+                  FadeTransition(
+                    opacity: _fadeAnimation,
+                    child: ScaleTransition(
+                      scale: _scaleAnimation,
+                      child: Container(
+                        width: iconSize,
+                        height: iconSize,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.3),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.local_offer_rounded,
+                          color: Colors.white,
+                          size: iconSizeValue,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -245,20 +293,10 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
     with WidgetsBindingObserver {
   VideoPlayerController? _controller;
 
-  Timer? _monitorTimer;
-  Timer? _retryTimer;
-
   bool _ready = false;
   bool _initializing = false;
-  bool _reloading = false;
 
   int _generation = 0;
-  int _retryCount = 0;
-
-  Duration _lastPosition = Duration.zero;
-
-  DateTime _lastProgressAt = DateTime.now();
-  DateTime? _bufferingSince;
 
   bool get _isVideo => widget.campaign.mediaType.toLowerCase() == 'video';
 
@@ -270,23 +308,17 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
 
     if (_isVideo) {
       _initializeVideo();
-
-      _monitorTimer = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => _checkPlayback(),
-      );
     }
   }
 
   // ======================================================
-  // INITIALIZE VIDEO
+  // INITIALIZE VIDEO - NO AUTOMATIC RETRIES
   // ======================================================
 
   Future<void> _initializeVideo() async {
     if (!mounted || _initializing) return;
 
     _initializing = true;
-
     final generation = ++_generation;
 
     VideoPlayerController? controller;
@@ -308,11 +340,6 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
 
       await controller.setVolume(0);
       await controller.setLooping(true);
-
-      _lastPosition = Duration.zero;
-      _lastProgressAt = DateTime.now();
-      _bufferingSince = null;
-
       await controller.play();
 
       if (!mounted || generation != _generation) return;
@@ -321,19 +348,25 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
         _ready = true;
       });
 
-      _retryCount = 0;
-
       debugPrint('HYELL: Campaign video playing.');
     } catch (e) {
       debugPrint('HYELL VIDEO ERROR: $e');
+
+      if (_controller == controller) {
+        _controller = null;
+      }
+
+      controller?.removeListener(_onVideoChanged);
+
+      if (controller != null) {
+        await controller.dispose();
+      }
 
       if (mounted && generation == _generation) {
         setState(() {
           _ready = false;
         });
       }
-
-      _scheduleRetry();
     } finally {
       if (generation == _generation) {
         _initializing = false;
@@ -352,121 +385,13 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
       return;
     }
 
-    final value = controller.value;
+    if (controller.value.hasError && _ready && mounted) {
+      debugPrint('HYELL PLAYER ERROR: ${controller.value.errorDescription}');
 
-    if (value.hasError) {
-      debugPrint('HYELL PLAYER ERROR: ${value.errorDescription}');
-
-      _scheduleRetry();
-      return;
+      setState(() {
+        _ready = false;
+      });
     }
-
-    if (value.position > _lastPosition) {
-      _lastPosition = value.position;
-      _lastProgressAt = DateTime.now();
-    }
-
-    if (value.isBuffering) {
-      _bufferingSince ??= DateTime.now();
-    } else {
-      _bufferingSince = null;
-    }
-  }
-
-  // ======================================================
-  // PLAYBACK MONITOR
-  // ======================================================
-
-  void _checkPlayback() {
-    if (!mounted || !_ready || _reloading || _initializing) {
-      return;
-    }
-
-    final controller = _controller;
-
-    if (controller == null || !controller.value.isInitialized) {
-      return;
-    }
-
-    final value = controller.value;
-    final now = DateTime.now();
-
-    // Allow normal buffering before attempting recovery.
-    if (value.isBuffering) {
-      _bufferingSince ??= now;
-
-      if (now.difference(_bufferingSince!).inSeconds >= 8) {
-        debugPrint('HYELL: Buffering timeout. Reloading video.');
-        _reloadVideo();
-      }
-
-      return;
-    }
-
-    // Detect a video that has stopped progressing.
-    if (value.isPlaying && now.difference(_lastProgressAt).inSeconds >= 2) {
-      debugPrint('HYELL: Frozen video detected. Reloading.');
-      _reloadVideo();
-    }
-  }
-
-  // ======================================================
-  // RETRY FAILED VIDEO
-  // ======================================================
-
-  void _scheduleRetry() {
-    if (!mounted || _retryTimer != null) return;
-
-    _retryTimer = Timer(const Duration(seconds: 2), () {
-      _retryTimer = null;
-
-      if (mounted) {
-        _reloadVideo();
-      }
-    });
-  }
-
-  // ======================================================
-  // RELOAD VIDEO
-  // ======================================================
-
-  Future<void> _reloadVideo() async {
-    if (!mounted || _reloading || _initializing) return;
-
-    _reloading = true;
-
-    _retryTimer?.cancel();
-    _retryTimer = null;
-
-    final oldController = _controller;
-
-    _controller = null;
-
-    // Invalidate older initialization operations.
-    _generation++;
-
-    oldController?.removeListener(_onVideoChanged);
-
-    if (oldController != null) {
-      await oldController.dispose();
-    }
-
-    if (!mounted) {
-      _reloading = false;
-      return;
-    }
-
-    setState(() {
-      _ready = false;
-    });
-
-    _lastPosition = Duration.zero;
-    _lastProgressAt = DateTime.now();
-    _bufferingSince = null;
-
-    _reloading = false;
-
-    await _initializeVideo();
   }
 
   // ======================================================
@@ -525,7 +450,6 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
     }
 
     return SizedBox.expand(
-      key: ValueKey('campaign-video-$_generation'),
       child: FittedBox(
         fit: BoxFit.cover,
         child: SizedBox(
@@ -561,16 +485,14 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final controller = _controller;
 
-    if (controller == null || !controller.value.isInitialized) {
+    if (controller == null || !controller.value.isInitialized || !_ready) {
       return;
     }
 
-    if (state == AppLifecycleState.resumed) {
-      _lastProgressAt = DateTime.now();
-
-      if (!controller.value.isPlaying) {
-        controller.play();
-      }
+    if (state == AppLifecycleState.resumed && !controller.value.isPlaying) {
+      controller.play().catchError((Object error) {
+        debugPrint('HYELL VIDEO RESUME ERROR: $error');
+      });
     }
   }
 
@@ -581,9 +503,6 @@ class _MarketingCampaignBannerState extends State<MarketingCampaignBanner>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-
-    _monitorTimer?.cancel();
-    _retryTimer?.cancel();
 
     _generation++;
 

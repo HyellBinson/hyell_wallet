@@ -28,10 +28,15 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
   bool _isSubmitting = false;
   bool _isPickingImage = false;
+  bool _photoRequiredError = false;
+
   String? _error;
 
+  static const Color _green = Color(0xFF00C853);
+  static const Color _darkGreen = Color(0xFF008F3C);
+
   Future<void> _pickImage() async {
-    if (_isPickingImage) return;
+    if (_isPickingImage || _isSubmitting) return;
 
     setState(() {
       _isPickingImage = true;
@@ -39,7 +44,10 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
     });
 
     try {
-      final pickedFile = await _picker.pickImage(source: ImageSource.gallery);
+      final pickedFile = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 90,
+      );
 
       if (pickedFile == null) return;
 
@@ -61,6 +69,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
       setState(() {
         _selectedImage = compressedBytes;
+        _photoRequiredError = false;
       });
     } catch (e) {
       if (!mounted) return;
@@ -76,28 +85,37 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   }
 
   Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+
     if (!_formKey.currentState!.validate()) return;
 
-    FocusScope.of(context).unfocus();
+    if (_selectedImage == null) {
+      setState(() {
+        _photoRequiredError = true;
+        _error = null;
+      });
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
       _error = null;
+      _photoRequiredError = false;
     });
 
     try {
-      // Upload the selected photo first, if one was selected.
-      if (_selectedImage != null) {
-        await ProfilePictureService.uploadPicture(
-          imageBytes: _selectedImage!,
-          filename: 'profile.jpg',
-        );
-      }
+      await ProfilePictureService.uploadPicture(
+        imageBytes: _selectedImage!,
+        filename: 'profile.jpg',
+      );
 
-      // Complete the username and email profile.
+      if (!mounted) return;
+
+      final email = _emailController.text.trim().toLowerCase();
+
       final result = await AuthService.completeProfile(
         username: _usernameController.text.trim(),
-        email: _emailController.text.trim().toLowerCase(),
+        email: email,
       );
 
       if (!mounted) return;
@@ -105,10 +123,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
       final requiresVerification =
           result['email_verification_required'] == true;
 
-      widget.onProfileSubmitted(
-        requiresVerification,
-        _emailController.text.trim().toLowerCase(),
-      );
+      widget.onProfileSubmitted(requiresVerification, email);
     } catch (e) {
       if (!mounted) return;
 
@@ -122,6 +137,173 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
     }
   }
 
+  Widget _buildProfilePicture(ThemeData theme) {
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Center(
+      child: Column(
+        children: [
+          GestureDetector(
+            onTap: _isSubmitting || _isPickingImage ? null : _pickImage,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 132,
+              height: 132,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _photoRequiredError ? Colors.red : _green,
+                boxShadow: [
+                  BoxShadow(
+                    color: _green.withValues(alpha: 0.18),
+                    blurRadius: 22,
+                    spreadRadius: 3,
+                  ),
+                ],
+              ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ClipOval(
+                      child: Container(
+                        color: isDark
+                            ? const Color(0xFF26352D)
+                            : const Color(0xFFE8F8EF),
+                        child: _selectedImage != null
+                            ? Image.memory(
+                                _selectedImage!,
+                                fit: BoxFit.cover,
+                                width: 124,
+                                height: 124,
+                              )
+                            : const Icon(
+                                Icons.person_rounded,
+                                size: 76,
+                                color: _darkGreen,
+                              ),
+                      ),
+                    ),
+                  ),
+
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: _green,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: theme.scaffoldBackgroundColor,
+                          width: 3,
+                        ),
+                      ),
+                      child: _isPickingImage
+                          ? const Padding(
+                              padding: EdgeInsets.all(10),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.camera_alt_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          Text(
+            _selectedImage != null
+                ? 'Your profile picture'
+                : 'Add your profile picture',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+
+          const SizedBox(height: 5),
+
+          Text(
+            _selectedImage != null
+                ? 'Tap to change your photo'
+                : 'Tap the circle to choose a photo',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: _photoRequiredError
+                  ? Colors.red.withValues(alpha: 0.1)
+                  : _green.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(30),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  _selectedImage != null
+                      ? Icons.check_circle_rounded
+                      : Icons.star_rounded,
+                  size: 15,
+                  color: _selectedImage != null ? _darkGreen : _green,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  _selectedImage != null
+                      ? 'Photo selected'
+                      : 'Profile picture required',
+                  style: TextStyle(
+                    color: _darkGreen,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          if (_photoRequiredError) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Please add a profile picture to continue.',
+              style: TextStyle(color: Colors.red, fontSize: 12),
+            ),
+          ],
+
+          if (_selectedImage != null)
+            TextButton(
+              onPressed: _isSubmitting
+                  ? null
+                  : () {
+                      setState(() {
+                        _selectedImage = null;
+                      });
+                    },
+              child: const Text(
+                'Remove photo',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _usernameController.dispose();
@@ -132,6 +314,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
@@ -147,20 +330,20 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
-                      height: 64,
-                      width: 64,
+                      height: 60,
+                      width: 60,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF00C853).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
+                        color: _green.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(18),
                       ),
                       child: const Icon(
                         Icons.person_add_alt_1_rounded,
-                        color: Color(0xFF00C853),
-                        size: 32,
+                        color: _green,
+                        size: 30,
                       ),
                     ),
 
-                    const SizedBox(height: 30),
+                    const SizedBox(height: 26),
 
                     Text(
                       'Complete your profile',
@@ -174,121 +357,20 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                     Text(
                       'Let’s set up your HYELL identity. '
                       'Choose a username, add your email '
-                      'and optionally upload a profile photo.',
+                      'and upload a profile photo to continue.',
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.65,
-                        ),
+                        color: colors.onSurface.withValues(alpha: 0.65),
                         height: 1.5,
-                      ),
-                    ),
-
-                    const SizedBox(height: 30),
-
-                    // PROFILE PHOTO
-                    Center(
-                      child: Column(
-                        children: [
-                          GestureDetector(
-                            onTap: _isSubmitting || _isPickingImage
-                                ? null
-                                : _pickImage,
-                            child: Stack(
-                              children: [
-                                Container(
-                                  width: 112,
-                                  height: 112,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: const Color(0xFFE8F8EF),
-                                    border: Border.all(
-                                      color: const Color(0xFF00C853),
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: ClipOval(
-                                    child: _selectedImage != null
-                                        ? Image.memory(
-                                            _selectedImage!,
-                                            width: 112,
-                                            height: 112,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : const Icon(
-                                            Icons.person_rounded,
-                                            size: 58,
-                                            color: Color(0xFF008F3C),
-                                          ),
-                                  ),
-                                ),
-
-                                Positioned(
-                                  bottom: 0,
-                                  right: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(9),
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF00C853),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(
-                                      Icons.camera_alt_rounded,
-                                      color: Colors.white,
-                                      size: 19,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 12),
-
-                          Text(
-                            _selectedImage != null
-                                ? 'Change profile photo'
-                                : 'Add profile photo (optional)',
-                            style: const TextStyle(
-                              color: Color(0xFF00C853),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-
-                          if (_selectedImage != null)
-                            TextButton(
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                      setState(() {
-                                        _selectedImage = null;
-                                      });
-                                    },
-                              child: const Text(
-                                'Remove selected photo',
-                                style: TextStyle(color: Colors.red),
-                              ),
-                            ),
-
-                          if (_isPickingImage)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 12),
-                              child: SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFF00C853),
-                                ),
-                              ),
-                            ),
-                        ],
                       ),
                     ),
 
                     const SizedBox(height: 32),
 
-                    // USERNAME
-                    _FieldLabel('Username'),
+                    _buildProfilePicture(theme),
+
+                    const SizedBox(height: 34),
+
+                    const _FieldLabel('Username'),
                     const SizedBox(height: 8),
 
                     TextFormField(
@@ -324,8 +406,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
                     const SizedBox(height: 22),
 
-                    // EMAIL
-                    _FieldLabel('Email address'),
+                    const _FieldLabel('Email address'),
                     const SizedBox(height: 8),
 
                     TextFormField(
@@ -367,10 +448,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                       child: const Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            Icons.info_outline_rounded,
-                            color: Color(0xFF00C853),
-                          ),
+                          Icon(Icons.info_outline_rounded, color: _green),
                           SizedBox(width: 10),
                           Expanded(
                             child: Text(
@@ -401,9 +479,11 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                       width: double.infinity,
                       height: 54,
                       child: FilledButton(
-                        onPressed: _isSubmitting ? null : _submit,
+                        onPressed: _isSubmitting || _isPickingImage
+                            ? null
+                            : _submit,
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF00C853),
+                          backgroundColor: _green,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(15),

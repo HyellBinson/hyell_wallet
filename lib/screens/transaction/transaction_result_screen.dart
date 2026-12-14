@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/transaction_service.dart';
 import 'transaction_receipt_screen.dart';
+import '../../screens/home/widgets/marketing_campaign_banner.dart';
 
 enum TransactionOutcome { success, pending, failed }
 
@@ -161,39 +162,9 @@ class _TransactionResultScreenState extends State<TransactionResultScreen>
   }
 
   Widget _buildRewardsVideoSpace() {
-    return Container(
-      height: 112,
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      decoration: BoxDecoration(
-        color: Theme.of(
-          context,
-        ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: Theme.of(context).dividerColor.withValues(alpha: 0.4),
-        ),
-      ),
-      child: const Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.play_circle_outline_rounded,
-            size: 30,
-            color: Color(0xFF00B96B),
-          ),
-          SizedBox(height: 5),
-          Text(
-            'HYELL Rewards',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-          ),
-          SizedBox(height: 3),
-          Text(
-            'Rewards and offers coming here',
-            style: TextStyle(color: Colors.grey, fontSize: 11),
-          ),
-        ],
-      ),
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+      child: _RewardsCelebration(),
     );
   }
 
@@ -375,6 +346,210 @@ class _TransactionResultScreenState extends State<TransactionResultScreen>
             _buildRewardsVideoSpace(),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _RewardsCelebration extends StatefulWidget {
+  const _RewardsCelebration();
+
+  @override
+  State<_RewardsCelebration> createState() => _RewardsCelebrationState();
+}
+
+class _RewardsCelebrationState extends State<_RewardsCelebration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _floatAnimation;
+  late final Animation<double> _pulseAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat(reverse: true);
+
+    _floatAnimation = Tween<double>(
+      begin: -7,
+      end: 7,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+
+    _pulseAnimation = Tween<double>(
+      begin: 0.97,
+      end: 1.04,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _floatingIcon(
+    IconData icon,
+    Color color,
+    double size,
+    double direction,
+  ) {
+    return AnimatedBuilder(
+      animation: _floatAnimation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(0, _floatAnimation.value * direction),
+          child: child,
+        );
+      },
+      child: Icon(icon, color: color, size: size),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 158,
+      width: double.infinity,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF064D30), Color(0xFF087B42), Color(0xFF00A951)],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF00C853).withOpacity(0.18),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          // Decorative glowing circles.
+          Positioned(
+            top: -35,
+            right: -20,
+            child: Container(
+              width: 115,
+              height: 115,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withOpacity(0.07),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -55,
+            left: -25,
+            child: Container(
+              width: 145,
+              height: 145,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withOpacity(0.06),
+              ),
+            ),
+          ),
+
+          // Floating decorations.
+          Positioned(
+            left: 22,
+            top: 24,
+            child: _floatingIcon(
+              Icons.local_florist_rounded,
+              const Color(0xFFFFD8E5),
+              23,
+              1,
+            ),
+          ),
+          Positioned(
+            right: 25,
+            top: 35,
+            child: _floatingIcon(
+              Icons.auto_awesome_rounded,
+              const Color(0xFFFFE69A),
+              22,
+              -1,
+            ),
+          ),
+          Positioned(
+            left: 48,
+            bottom: 20,
+            child: _floatingIcon(
+              Icons.auto_awesome_rounded,
+              const Color(0xFFB9FFD2),
+              15,
+              -1,
+            ),
+          ),
+          Positioned(
+            right: 55,
+            bottom: 18,
+            child: _floatingIcon(
+              Icons.local_florist_rounded,
+              const Color(0xFFFFD8E5),
+              18,
+              1,
+            ),
+          ),
+
+          // Main animated gift icon.
+          Center(
+            child: AnimatedBuilder(
+              animation: _pulseAnimation,
+              builder: (context, child) {
+                return Transform.scale(
+                  scale: _pulseAnimation.value,
+                  child: child,
+                );
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white.withOpacity(0.25)),
+                    ),
+                    child: const Icon(
+                      Icons.card_giftcard_rounded,
+                      color: Color(0xFFFFE69A),
+                      size: 27,
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  const Text(
+                    'GOOD THINGS KEEP COMING!',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'More value. Less spending.',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.82),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

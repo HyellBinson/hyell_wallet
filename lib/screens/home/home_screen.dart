@@ -17,9 +17,14 @@ import 'widgets/recent_transactions.dart';
 import 'widgets/quick_services.dart';
 import 'widgets/offers_section.dart';
 import 'widgets/rewards_preview.dart';
+import '../../models/dynamic_ui_config.dart';
+import '../../services/dynamic_ui_service.dart';
+import '../../widgets/dynamic_ui_renderer.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final VoidCallback onOpenMore;
+
+  const HomeScreen({super.key, required this.onOpenMore});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -47,17 +52,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isRefreshingPage = false;
 
   // Automatic balance refresh.
-  Timer? _balanceRefreshTimer;
+
   bool _appIsResumed = true;
+
+  // dynmic ui
+
+  DynamicUIConfig? _dynamicUIConfig;
 
   @override
   void initState() {
     super.initState();
 
-    WidgetsBinding.instance.addObserver(this);
-
     _loadInitialData();
-    _startBalanceRefresh();
+
+    // Load remote UI without blocking the wallet's initial loading.
+    _loadDynamicUI();
   }
 
   // ---------------------------------------------------------
@@ -82,20 +91,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // AUTOMATIC BALANCE REFRESH EVERY 6 SECONDS
   // ---------------------------------------------------------
 
-  void _startBalanceRefresh() {
-    _balanceRefreshTimer?.cancel();
-
-    _balanceRefreshTimer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (!mounted || !_appIsResumed) return;
-
-      // Silent refresh: don't cover the page with a loader.
-      _loadBalance();
-    });
-  }
-
   // ---------------------------------------------------------
   // APP LIFECYCLE
   // ---------------------------------------------------------
+
+  Future<void> _loadDynamicUI() async {
+    final config = await DynamicUIService.loadConfig();
+
+    if (!mounted || config == null) return;
+
+    setState(() {
+      _dynamicUIConfig = config;
+    });
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -412,6 +420,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // HOME PAGE
   // ---------------------------------------------------------
 
+  Widget _buildDynamicHomeSection(HomeSection section) {
+    switch (section.type) {
+      case 'balance_card':
+        return _buildBalanceSection();
+
+      case 'recent_transactions':
+        if (!_isBalanceVisible) {
+          return const SizedBox.shrink();
+        }
+
+        return Transform.translate(
+          offset: const Offset(0, -8),
+          child: RecentTransaction(key: ValueKey(_transactionsRefreshKey)),
+        );
+
+      case 'quick_services':
+        return Transform.translate(
+          offset: const Offset(1, -1),
+          child: QuickServices(onOpenMore: widget.onOpenMore),
+        );
+
+      case 'offers':
+        return Transform.translate(
+          offset: const Offset(0, 10),
+          child: const OffersSection(),
+        );
+
+      case 'rewards_preview':
+        return Transform.translate(
+          offset: const Offset(0, 20),
+          child: const RewardsPreview(),
+        );
+
+      case 'campaign_banner':
+        final imageUrl = section.imageUrl;
+
+        if (imageUrl == null || imageUrl.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Image.network(
+            imageUrl,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        );
+
+      default:
+        // Unknown section types must never break Home.
+        return const SizedBox.shrink();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
@@ -440,120 +504,134 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       body: SafeArea(
         child: Stack(
           children: [
-            RefreshIndicator(
-              triggerMode: RefreshIndicatorTriggerMode.onEdge,
-              color: Colors.transparent,
-              backgroundColor: Colors.transparent,
-              strokeWidth: 0,
-              onRefresh: () => _refreshPage(showLoader: true),
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(
-                  parent: ClampingScrollPhysics(),
+            Column(
+              children: [
+                // FIXED HOME HEADER
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  child: Row(
+                    children: [
+                      InkWell(
+                        onTap: _openProfile,
+                        borderRadius: BorderRadius.circular(50),
+                        child: _isLoadingProfile
+                            ? CircleAvatar(
+                                radius: 22,
+                                backgroundColor: AppColors.primary.withValues(
+                                  alpha: 0.3,
+                                ),
+                                child: const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : _buildAvatar(),
+                      ),
+
+                      SizedBox(width: sectionWidthSpacing),
+
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              greeting,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark
+                                    ? AppColors.textSecondaryDark
+                                    : AppColors.textSecondary,
+                              ),
+                            ),
+
+                            const SizedBox(height: 2),
+
+                            Text(
+                              _username,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? AppColors.textPrimaryDark
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      _buildNotificationButton(isDark),
+                    ],
+                  ),
                 ),
 
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                SizedBox(height: sectionSpacing),
 
-                  child: Column(
-                    children: [
-                      // HEADER
-                      Row(
+                // SCROLLABLE HOME CONTENT
+                Expanded(
+                  child: RefreshIndicator(
+                    triggerMode: RefreshIndicatorTriggerMode.onEdge,
+                    color: Colors.transparent,
+                    backgroundColor: Colors.transparent,
+                    strokeWidth: 0,
+                    onRefresh: () => _refreshPage(showLoader: true),
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: ClampingScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Column(
                         children: [
-                          InkWell(
-                            onTap: _openProfile,
-                            borderRadius: BorderRadius.circular(50),
-                            child: _isLoadingProfile
-                                ? CircleAvatar(
-                                    radius: 22,
-                                    backgroundColor: AppColors.primary
-                                        .withValues(alpha: 0.3),
-                                    child: const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  )
-                                : _buildAvatar(),
-                          ),
-
-                          SizedBox(width: sectionWidthSpacing),
-
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          DynamicUIRenderer(
+                            sections:
+                                _dynamicUIConfig?.home.sections ?? const [],
+                            sectionBuilder: _buildDynamicHomeSection,
+                            fallback: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  greeting,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: isDark
-                                        ? AppColors.textSecondaryDark
-                                        : AppColors.textSecondary,
+                                _buildBalanceSection(),
+
+                                if (_isBalanceVisible)
+                                  Transform.translate(
+                                    offset: const Offset(0, -8),
+                                    child: RecentTransaction(
+                                      key: ValueKey(_transactionsRefreshKey),
+                                    ),
+                                  ),
+
+                                Transform.translate(
+                                  offset: const Offset(1, -1),
+                                  child: QuickServices(
+                                    onOpenMore: widget.onOpenMore,
                                   ),
                                 ),
 
-                                const SizedBox(height: 2),
+                                Transform.translate(
+                                  offset: const Offset(0, 10),
+                                  child: const OffersSection(),
+                                ),
 
-                                Text(
-                                  _username,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimary,
-                                  ),
+                                Transform.translate(
+                                  offset: const Offset(0, 20),
+                                  child: const RewardsPreview(),
                                 ),
                               ],
                             ),
                           ),
 
-                          _buildNotificationButton(isDark),
+                          // Bottom space above navigation.
+                          const SizedBox(height: 100),
                         ],
                       ),
-
-                      SizedBox(height: sectionSpacing),
-
-                      // WALLET BALANCE
-                      _buildBalanceSection(),
-
-                      // RECENT TRANSACTIONS
-                      if (_isBalanceVisible)
-                        Transform.translate(
-                          offset: const Offset(0, -8),
-                          child: RecentTransaction(
-                            key: ValueKey(_transactionsRefreshKey),
-                          ),
-                        ),
-
-                      // QUICK SERVICES
-                      Transform.translate(
-                        offset: const Offset(1, -1),
-                        child: const QuickServices(),
-                      ),
-
-                      // OFFERS
-                      Transform.translate(
-                        offset: const Offset(0, 10),
-                        child: const OffersSection(),
-                      ),
-
-                      // REWARDS
-                      Transform.translate(
-                        offset: const Offset(0, 20),
-                        child: const RewardsPreview(),
-                      ),
-
-                      // Bottom space for scrolling above navigation.
-                      const SizedBox(height: 100),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
 
             // HYELL FULL-PAGE LOADING OVERLAY
@@ -570,9 +648,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _balanceRefreshTimer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-
     super.dispose();
   }
 }

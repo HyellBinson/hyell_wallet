@@ -12,6 +12,12 @@ import '../screens/me profile/me_screen.dart';
 import '../core/constants/app_colors.dart';
 import '../widgets/campaign_navigation.dart';
 
+import '../services/referral_service.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import '../screens/airtime/airtime_screen.dart';
+import '../screens/more/more_screen.dart';
+
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
 
@@ -25,17 +31,89 @@ class _MainShellState extends State<MainShell> {
   bool _isCheckingProfile = true;
   bool _profileComplete = false;
 
+  bool _campaignLoading = false;
+  bool _campaignChecked = false;
+  bool _showDashboardCampaign = false;
+
+  bool _campaignDismissedThisSession = false;
+
+  ReferralCampaign? _dashboardCampaign;
+
   String _username = '';
   String _email = '';
   String? _profileError;
 
-  final List<Widget> _pages = [
-    const HomeScreen(),
+  late final List<Widget> _pages = [
+    HomeScreen(onOpenMore: _openMoreScreen),
     const RewardsScreen(),
     const DataScreen(),
     const ActivityScreen(),
     const MeScreen(),
   ];
+
+  Future<void> _openDashboardCampaignDestination() async {
+    final destination =
+        _dashboardCampaign?.dashboardDestination.trim().toLowerCase() ?? 'none';
+
+    if (!mounted || destination == 'none' || destination.isEmpty) {
+      return;
+    }
+
+    const supportedDestinations = {
+      'home',
+      'rewards',
+      'airtime',
+      'data',
+      'activity',
+      'profile',
+      'me',
+    };
+
+    if (!supportedDestinations.contains(destination)) {
+      debugPrint('HYELL: Unsupported dashboard destination: $destination');
+      return;
+    }
+
+    await _dismissDashboardCampaign();
+
+    if (!mounted) return;
+
+    if (destination == 'airtime') {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const AirtimeScreen()));
+      return;
+    }
+
+    _navigateCampaign(destination);
+  }
+
+  Future<void> _openMoreScreen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MoreScreen(
+          onNavigateTab: (index) {
+            Navigator.of(context).pop();
+
+            if (!mounted) return;
+
+            setState(() {
+              _currentIndex = index;
+            });
+          },
+          onOpenAirtime: () {
+            Navigator.of(context).pop();
+
+            if (!mounted) return;
+
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const AirtimeScreen()));
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -70,8 +148,57 @@ class _MainShellState extends State<MainShell> {
     } finally {
       if (mounted) {
         setState(() => _isCheckingProfile = false);
+
+        if (_profileComplete) {
+          await _loadDashboardCampaign();
+        }
       }
     }
+  }
+
+  Future<void> _loadDashboardCampaign() async {
+    if (!mounted || !_profileComplete) return;
+    if (_campaignLoading || _campaignChecked) return;
+    if (_campaignDismissedThisSession) return;
+
+    _campaignLoading = true;
+
+    try {
+      final campaign = await ReferralService.getActiveCampaign();
+
+      if (!mounted) return;
+
+      _campaignChecked = true;
+
+      if (campaign == null ||
+          !campaign.showOnDashboard ||
+          campaign.imageUrl.isEmpty ||
+          campaign.id.isEmpty) {
+        return;
+      }
+
+      if (_campaignDismissedThisSession) return;
+
+      setState(() {
+        _dashboardCampaign = campaign;
+        _showDashboardCampaign = true;
+      });
+    } catch (e) {
+      debugPrint('HYELL DASHBOARD CAMPAIGN ERROR: $e');
+    } finally {
+      _campaignLoading = false;
+    }
+  }
+
+  Future<void> _dismissDashboardCampaign() async {
+    if (!mounted) return;
+
+    _campaignDismissedThisSession = true;
+
+    setState(() {
+      _showDashboardCampaign = false;
+      _dashboardCampaign = null;
+    });
   }
 
   void _navigateCampaign(String destination) {
@@ -220,9 +347,126 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
+  Widget _buildDashboardCampaignOverlay() {
+    if (_isCheckingProfile ||
+        !_profileComplete ||
+        !_showDashboardCampaign ||
+        _dashboardCampaign == null) {
+      return const SizedBox.shrink();
+    }
+
+    final campaign = _dashboardCampaign!;
+
+    return Positioned.fill(
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+          children: [
+            // Light blur and dimmed background.
+            Positioned.fill(
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+                child: Container(color: Colors.black.withValues(alpha: 0.35)),
+              ),
+            ),
+
+            const Positioned.fill(
+              child: ModalBarrier(
+                color: Colors.transparent,
+                dismissible: false,
+              ),
+            ),
+
+            Center(
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 300,
+                      maxHeight: MediaQuery.of(context).size.height * 0.60,
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: GestureDetector(
+                            onTap:
+                                campaign.dashboardDestination
+                                        .trim()
+                                        .toLowerCase() ==
+                                    'none'
+                                ? null
+                                : _openDashboardCampaignDestination,
+                            child: CachedNetworkImage(
+                              imageUrl: campaign.imageUrl,
+                              fit: BoxFit.contain,
+                              width: double.infinity,
+                              placeholder: (context, url) => const SizedBox(
+                                height: 250,
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                              errorWidget: (context, url, error) {
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (mounted && _showDashboardCampaign) {
+                                    _dismissDashboardCampaign();
+                                  }
+                                });
+
+                                return const SizedBox.shrink();
+                              },
+                            ),
+                          ),
+                        ),
+
+                        Positioned(
+                          top: 10,
+                          right: 10,
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: _dismissDashboardCampaign,
+                              child: const Padding(
+                                padding: EdgeInsets.all(9),
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white,
+                                  size: 23,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Stack(children: [_buildWalletShell(), _buildProfileOverlay()]);
+    return Stack(
+      children: [
+        _buildWalletShell(),
+        _buildDashboardCampaignOverlay(),
+        _buildProfileOverlay(),
+      ],
+    );
   }
 }
 

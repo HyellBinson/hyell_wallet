@@ -53,6 +53,22 @@ class AirtimeService {
         '${hex.substring(20)}';
   }
 
+  static String _getPurchaseError(
+    Map<String, dynamic>? decoded, {
+    required String fallback,
+  }) {
+    final detail = decoded?['detail']?.toString();
+
+    if (detail != null && detail.isNotEmpty) {
+      if (detail.toLowerCase().contains('pin')) {
+        return 'Incorrect transaction PIN.';
+      }
+      return detail;
+    }
+
+    return fallback;
+  }
+
   static Future<AirtimePurchaseResult> purchase({
     required String network,
     required int amount,
@@ -98,16 +114,22 @@ class AirtimeService {
           ? <String, dynamic>{}
           : jsonDecode(response.body);
 
+      final errorData = decoded is Map<String, dynamic> ? decoded : null;
+
       if (response.statusCode == 401) {
-        throw Exception('Incorrect transaction PIN or expired session.');
+        final message = _getPurchaseError(
+          errorData,
+          fallback: 'Your session has expired. Please log in again.',
+        );
+        throw Exception(message);
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final detail = decoded is Map ? decoded['detail'] : null;
         throw Exception(
-          detail is String
-              ? detail
-              : 'Airtime purchase could not be submitted.',
+          _getPurchaseError(
+            errorData,
+            fallback: 'Airtime purchase could not be submitted.',
+          ),
         );
       }
 
