@@ -25,6 +25,8 @@ class PushNotificationService {
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
+  static const String _notificationIcon = 'ic_hyell_notification';
+
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'hyell_notifications',
     'HYELL Notifications',
@@ -37,10 +39,12 @@ class PushNotificationService {
   Future<void> initialize() async {
     if (_initialized) return;
 
-    // Initialize local notifications.
+    // Initialize local notifications with HYELL icon.
     await _localNotifications.initialize(
       const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings(
+          '@drawable/ic_hyell_notification',
+        ),
       ),
       onDidReceiveNotificationResponse: (response) {
         debugPrint('HYELL notification tapped: ${response.payload}');
@@ -63,20 +67,20 @@ class PushNotificationService {
       provisional: false,
     );
 
-    // Handle notifications received while the app is open.
+    // Handle notifications received while app is open.
     FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
 
-    // Handle notification taps when the app is in the background.
+    // Handle notifications opened from background.
     FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
 
-    // Handle notification taps that launch the app.
+    // Handle notifications that launch the app.
     final initialMessage = await _messaging.getInitialMessage();
 
     if (initialMessage != null) {
       _handleNotificationTap(initialMessage);
     }
 
-    // Register refreshed tokens only when a user is authenticated.
+    // Register refreshed tokens only when authenticated.
     _messaging.onTokenRefresh.listen((newToken) async {
       try {
         final accessToken = await AuthService.getAccessToken();
@@ -116,7 +120,9 @@ class PushNotificationService {
           channelDescription: _channel.description,
           importance: Importance.max,
           priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
+
+          // HYELL notification icon.
+          icon: _notificationIcon,
         ),
       ),
       payload: jsonEncode(message.data),

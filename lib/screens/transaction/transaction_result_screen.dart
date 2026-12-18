@@ -73,13 +73,22 @@ class _TransactionResultScreenState extends State<TransactionResultScreen>
       return 'Your transaction is still being processed. Please check your transaction history for updates.';
     }
 
-    final reason = transaction.failureReason?.trim();
+    final reason = transaction.failureReason?.trim().toLowerCase() ?? '';
 
-    if (reason != null && reason.isNotEmpty) {
-      return reason;
+    if (reason.contains('whitelisted customers') ||
+        reason.contains('plan not available') ||
+        reason.contains('product is currently not available') ||
+        reason.contains('data service is temporarily unavailable')) {
+      return 'This data plan is currently unavailable. Please choose another plan.';
     }
 
-    return 'Unfortunately, your transaction could not be completed. Please check your transaction history.';
+    if (reason.contains('wallet balance is insufficient') ||
+        reason.contains('insufficient wallet balance') ||
+        reason.contains('insufficient balance')) {
+      return 'The service could not complete this purchase. Please try again later.';
+    }
+
+    return 'Your transaction could not be completed. Please contact HYELL support if you need assistance.';
   }
 
   @override

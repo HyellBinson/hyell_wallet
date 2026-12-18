@@ -9,6 +9,7 @@ import 'package:hyell_wallet/screens/auth/create_account_screen.dart';
 import 'package:hyell_wallet/screens/main_shell.dart';
 import 'package:hyell_wallet/services/auth_service.dart';
 import 'package:hyell_wallet/widgets/hyell_loader.dart';
+import 'package:hyell_wallet/screens/auth/forgot_login_pin_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -239,9 +240,13 @@ class _LoginScreenState extends State<LoginScreen> {
       final token = await AuthService.getAccessToken();
 
       if (token == null || token.isEmpty) {
+        // Remove the stale biometric preference.
+        await AuthService.setBiometricEnabled(false);
+
         if (!mounted) return;
 
         setState(() {
+          _biometricEnabled = false;
           _errorMessage =
               'Your saved login session has expired. Please log in with your PIN.';
         });
@@ -267,10 +272,31 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       // Validate the stored session against the backend.
-      await AuthService.getMe();
+      // Validate the stored session against the backend.
+      try {
+        await AuthService.getMe();
+      } catch (error) {
+        if (!mounted) return;
+
+        final stillEnabled = await AuthService.isBiometricEnabled();
+
+        if (!mounted) return;
+
+        setState(() {
+          _biometricEnabled = stillEnabled;
+          _errorMessage = _friendlyError(error);
+        });
+
+        return;
+      }
 
       // Register this device for push notifications.
-      await AuthService.registerCurrentPushDevice();
+      try {
+        await AuthService.registerCurrentPushDevice();
+      } catch (error) {
+        // Push registration should not prevent a user from logging in.
+        debugPrint('Push device registration failed: $error');
+      }
 
       if (!mounted) return;
 
@@ -317,10 +343,25 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String _friendlyError(Object error) {
     final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    final lower = raw.toLowerCase();
 
-    if (raw.toLowerCase().contains('localauthexception')) {
-      return 'Fingerprint verification was cancelled or unsuccessful. '
-          'Please try again or log in with your PIN.';
+    // Network and connection errors.
+    if (lower.contains('socketexception') ||
+        lower.contains('clientexception') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection reset') ||
+        lower.contains('connection timed out') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('no address associated with hostname') ||
+        lower.contains('timed out') ||
+        lower.contains('handshakeexception')) {
+      return 'Unable to connect to HYELL Wallet. Please check your internet connection and try again.';
+    }
+
+    // Biometric errors.
+    if (lower.contains('localauthexception')) {
+      return 'Fingerprint verification was unsuccessful. Please try again or log in with your PIN.';
     }
 
     if (raw.isEmpty || raw == 'null') {
@@ -525,6 +566,35 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
 
                         const SizedBox(height: 18),
+
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _isLoading
+                                ? null
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ForgotLoginPinScreen(
+                                          initialPhone:
+                                              NigerianPhone.toLocalFormat(
+                                                _phoneController.text.trim(),
+                                              ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            child: const Text(
+                              'Forgot Login PIN?',
+                              style: TextStyle(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 8),
 
                         if (_errorMessage != null) ...[
                           Container(

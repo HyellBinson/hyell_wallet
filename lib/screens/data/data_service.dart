@@ -103,15 +103,46 @@ class DataService {
     Map<String, dynamic>? decoded, {
     required String fallback,
   }) {
-    final detail = decoded?['detail']?.toString();
+    final detail = decoded?['detail']?.toString().trim();
 
-    if (detail != null && detail.isNotEmpty) {
-      if (detail.toLowerCase().contains('pin')) {
-        return 'Incorrect transaction PIN.';
-      }
-      return detail;
+    if (detail == null || detail.isEmpty) {
+      return fallback;
     }
 
+    final normalized = detail.toLowerCase();
+
+    // Preserve transaction PIN feedback.
+    if (normalized.contains('pin')) {
+      return 'Incorrect transaction PIN.';
+    }
+
+    // SME API and other provider availability errors.
+    if (normalized.contains('whitelisted customers') ||
+        normalized.contains('plan not available') ||
+        normalized.contains('product is currently not available') ||
+        normalized.contains('data service is temporarily unavailable')) {
+      return 'This data plan is currently unavailable. Please choose another plan.';
+    }
+
+    // Provider balance errors.
+    if (normalized.contains('insufficient balance') ||
+        normalized.contains('wallet balance is insufficient')) {
+      return 'This service is temporarily unavailable. Please try another plan.';
+    }
+
+    // Never expose raw provider responses or technical errors.
+    if (normalized.contains('smeapi') ||
+        normalized.contains('datahouse') ||
+        normalized.contains('nearlyfree') ||
+        normalized.contains('gsubz') ||
+        normalized.contains('provider_response') ||
+        normalized.contains('api_response') ||
+        normalized.contains('http error') ||
+        normalized.contains('traceback')) {
+      return 'Your purchase could not be completed. Please try another plan or contact HYELL support.';
+    }
+
+    // Avoid exposing unrecognized backend/provider details.
     return fallback;
   }
 

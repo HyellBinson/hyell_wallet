@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -58,6 +60,14 @@ class AuthService {
       throw Exception('The server returned an invalid response.');
     } on http.ClientException {
       throw Exception('Could not connect to HYELL. Check your connection.');
+    } on TimeoutException {
+      throw Exception(
+        'Connection is taking longer than expected. Please check your internet connection and try again.',
+      );
+    } on SocketException {
+      throw Exception(
+        'Unable to connect to HYELL. Please check your internet connection and try again.',
+      );
     }
   }
 
@@ -323,6 +333,14 @@ class AuthService {
       throw Exception('The server returned an invalid response.');
     } on http.ClientException {
       throw Exception('Could not connect to HYELL. Check your connection.');
+    } on TimeoutException {
+      throw Exception(
+        'Connection is taking longer than expected. Please check your internet connection and try again.',
+      );
+    } on SocketException {
+      throw Exception(
+        'Unable to connect to HYELL. Please check your internet connection and try again.',
+      );
     }
   }
 
@@ -417,6 +435,30 @@ class AuthService {
   }
 
   // ==========================================
+  // FORGOT LOGIN PIN - EMAIL OTP RECOVERY
+  // ==========================================
+
+  static Future<void> requestLoginPinRecoveryOtp({
+    required String phone,
+  }) async {
+    await _post('/auth/login-pin/recovery/request', {
+      'phone': NigerianPhone.toLocalFormat(phone),
+    });
+  }
+
+  static Future<void> recoverLoginPin({
+    required String phone,
+    required String otp,
+    required String newPin,
+  }) async {
+    await _post('/auth/login-pin/recovery/verify', {
+      'phone': NigerianPhone.toLocalFormat(phone),
+      'otp': otp.trim(),
+      'new_login_pin': newPin,
+    });
+  }
+
+  // ==========================================
   // CHANGE TRANSACTION PIN - EMAIL OTP
   // ==========================================
 
@@ -447,6 +489,8 @@ class AuthService {
   static Future<void> logout() async {
     await _unregisterPushDevice();
 
+    // Remove the saved session and disable biometric login.
     await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _biometricEnabledKey);
   }
 }

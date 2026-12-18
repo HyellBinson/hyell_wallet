@@ -1,9 +1,12 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:hyell_wallet/core/constants/app_colors.dart';
 import 'package:hyell_wallet/screens/auth/login_screen.dart';
 import 'package:hyell_wallet/screens/main_shell.dart';
+import 'package:hyell_wallet/screens/update/app_update_screen.dart';
+import 'package:hyell_wallet/services/app_update_service.dart';
 import 'package:hyell_wallet/services/auth_service.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -29,9 +32,113 @@ class _SplashScreenState extends State<SplashScreen>
 
   bool _isNavigating = false;
 
+  Future<void> _showOptionalUpdate(AppUpdateInfo update) async {
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: Text(
+            update.title,
+            style: const TextStyle(fontWeight: FontWeight.w900),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(update.message),
+                if (update.releaseNotes != null &&
+                    update.releaseNotes!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    "What's new",
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(update.releaseNotes!),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  'Version ${update.latestVersion} (${update.latestBuildNumber})',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Later'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final uri = Uri.tryParse(update.downloadUrl);
+
+                if (uri != null && uri.scheme == 'https') {
+                  try {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  } catch (error) {
+                    debugPrint('HYELL: Unable to open update URL: $error');
+                  }
+                }
+
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop();
+                }
+              },
+              child: const Text('Update now'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _navigateAfterSplash() async {
     if (_isNavigating) return;
     _isNavigating = true;
+
+    // Check for app updates before granting access to the wallet.
+    try {
+      final update = await AppUpdateService.checkForUpdate();
+
+      if (!mounted) return;
+
+      if (update != null && update.updateAvailable) {
+        if (update.forceUpdate) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => AppUpdateScreen(update: update, mandatory: true),
+            ),
+          );
+
+          return;
+        }
+
+        // Optional and pre-deadline scheduled updates.
+        await _showOptionalUpdate(update);
+
+        if (!mounted) return;
+      }
+    } catch (error) {
+      // Update checks must never prevent normal startup.
+      debugPrint('HYELL: Update startup check failed: $error');
+    }
 
     Widget destination = const LoginScreen();
 
@@ -58,9 +165,13 @@ class _SplashScreenState extends State<SplashScreen>
               destination = const MainShell();
             }
           }
+        } else {
+          destination = const MainShell();
         }
       }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('HYELL: Session validation failed: $error');
+
       // If authentication fails or the session is invalid,
       // the user can continue with normal phone and PIN login.
       destination = const LoginScreen();

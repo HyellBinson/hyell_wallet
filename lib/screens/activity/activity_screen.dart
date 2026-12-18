@@ -28,8 +28,32 @@ class _ActivityScreenState extends State<ActivityScreen> {
   DynamicUIConfig? _dynamicUIConfig;
   bool _isLoadingDynamicUI = true;
 
-  static const Color _backgroundColor = Color(0xFF0D0F12);
-  static const Color _cardColor = Color(0xFF171A1F);
+  // ---------------------------------------------------------
+  // THEME COLORS
+  // ---------------------------------------------------------
+
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+
+  Color get _backgroundColor =>
+      _isDark ? const Color(0xFF0D0F12) : const Color(0xFFF8FAF9);
+
+  Color get _cardColor => _isDark ? const Color(0xFF171A1F) : Colors.white;
+
+  Color get _primaryTextColor =>
+      _isDark ? Colors.white : const Color(0xFF202522);
+
+  Color get _secondaryTextColor =>
+      _isDark ? Colors.white70 : const Color(0xFF66716B);
+
+  Color get _mutedTextColor =>
+      _isDark ? Colors.white38 : const Color(0xFF929B95);
+
+  Color get _borderColor =>
+      _isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFE8EEEA);
+
+  Color get _chipBackground =>
+      _isDark ? const Color(0xFF20242A) : const Color(0xFFEDF2EF);
+
   static const Color _accentColor = Color(0xFF20B875);
 
   List<DynamicComponentNode> get _components {
@@ -180,11 +204,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
       defaultBackground ?? Colors.transparent,
     );
 
-    final borderColor = _layoutColor(
-      component,
-      'border_color',
-      Colors.transparent,
-    );
+    final borderColor = _layoutColor(component, 'border_color', _borderColor);
 
     final width = _number(component, 'width', 100);
 
@@ -365,11 +385,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
       _cardColor,
     );
 
-    final borderColor = _layoutColor(
-      component,
-      'border_color',
-      Colors.white.withValues(alpha: 0.06),
-    );
+    final borderColor = _layoutColor(component, 'border_color', _borderColor);
 
     final borderWidth = _number(component, 'border_width', 1);
 
@@ -417,8 +433,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
                         item.displayTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: _primaryTextColor,
                           fontWeight: FontWeight.w600,
                           fontSize: 14,
                         ),
@@ -426,8 +442,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       const SizedBox(height: 5),
                       Text(
                         item.subtitle,
-                        style: const TextStyle(
-                          color: Colors.white54,
+                        style: TextStyle(
+                          color: _secondaryTextColor,
                           fontSize: 12,
                         ),
                       ),
@@ -440,7 +456,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   style: TextStyle(
                     color: item.isCredit
                         ? const Color(0xFF35D07F)
-                        : Colors.white,
+                        : _primaryTextColor,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -497,7 +513,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   'Ref: ${item.reference}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white38, fontSize: 10),
+                  style: TextStyle(color: _mutedTextColor, fontSize: 10),
                 ),
               ),
           ],
@@ -522,7 +538,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
             component.label.isNotEmpty ? component.label : 'Your Transactions',
           ),
           style: TextStyle(
-            color: _layoutColor(component, 'text_color', Colors.white),
+            color: _layoutColor(component, 'text_color', _primaryTextColor),
             fontSize: _number(component, 'font_size', 17),
             fontWeight: FontWeight.bold,
           ),
@@ -543,22 +559,22 @@ class _ActivityScreenState extends State<ActivityScreen> {
         onChanged: (value) {
           setState(() => searchQuery = value);
         },
-        style: const TextStyle(color: Colors.white),
+        style: TextStyle(color: _primaryTextColor),
         decoration: InputDecoration(
           hintText: _property(
             component,
             'placeholder',
             'Search transactions...',
           ),
-          hintStyle: const TextStyle(color: Colors.white38),
-          prefixIcon: const Icon(Icons.search_rounded, color: Colors.white54),
+          hintStyle: TextStyle(color: _mutedTextColor),
+          prefixIcon: Icon(Icons.search_rounded, color: _secondaryTextColor),
           suffixIcon: searchQuery.isNotEmpty
               ? IconButton(
                   onPressed: () {
                     searchController.clear();
                     setState(() => searchQuery = '');
                   },
-                  icon: const Icon(Icons.close, color: Colors.white54),
+                  icon: Icon(Icons.close, color: _secondaryTextColor),
                 )
               : null,
           filled: true,
@@ -635,9 +651,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 'background_color',
                 _accentColor,
               ),
-              backgroundColor: const Color(0xFF20242A),
+              backgroundColor: _chipBackground,
               labelStyle: TextStyle(
-                color: selected ? Colors.black : Colors.white70,
+                color: selected ? Colors.black : _primaryTextColor,
                 fontWeight: FontWeight.w600,
               ),
               side: BorderSide.none,
@@ -685,17 +701,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
       children: [
         Text(
           value,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: _primaryTextColor,
             fontSize: 19,
             fontWeight: FontWeight.bold,
           ),
         ),
         const SizedBox(height: 4),
-        Text(
-          label,
-          style: const TextStyle(color: Colors.white54, fontSize: 12),
-        ),
+        Text(label, style: TextStyle(color: _secondaryTextColor, fontSize: 12)),
       ],
     );
   }
@@ -712,7 +725,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
         child: Text(
           date,
           style: TextStyle(
-            color: _layoutColor(component, 'text_color', Colors.white70),
+            color: _layoutColor(component, 'text_color', _secondaryTextColor),
             fontSize: _number(component, 'font_size', 13),
             fontWeight: FontWeight.bold,
           ),
@@ -730,17 +743,13 @@ class _ActivityScreenState extends State<ActivityScreen> {
       component,
       Column(
         children: [
-          const Icon(
-            Icons.receipt_long_rounded,
-            color: Colors.white30,
-            size: 48,
-          ),
+          Icon(Icons.receipt_long_rounded, color: _mutedTextColor, size: 48),
           const SizedBox(height: 14),
           Text(
             _property(component, 'title', 'No transactions found'),
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white70,
+            style: TextStyle(
+              color: _primaryTextColor,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -752,7 +761,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
               'Your wallet activity will appear here.',
             ),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white38, fontSize: 12),
+            style: TextStyle(color: _secondaryTextColor, fontSize: 12),
           ),
         ],
       ),
@@ -771,6 +780,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
     if (filtered.isEmpty) {
       return RefreshIndicator(
+        color: _accentColor,
+        backgroundColor: _cardColor,
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -795,6 +806,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
     final itemComponent = _findComponent('activity_transaction_item');
 
     return RefreshIndicator(
+      color: _accentColor,
+      backgroundColor: _cardColor,
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -884,14 +897,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
   }
 
   Widget _buildHeaderFallback() {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 8),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       child: Align(
         alignment: Alignment.centerLeft,
         child: Text(
           'Your Transactions',
           style: TextStyle(
-            color: Colors.white,
+            color: _primaryTextColor,
             fontSize: 17,
             fontWeight: FontWeight.bold,
           ),
@@ -900,14 +913,16 @@ class _ActivityScreenState extends State<ActivityScreen> {
     );
   }
 
+  // ---------------------------------------------------------
+  // BODY
+  // ---------------------------------------------------------
+
   Widget _buildBody() {
     return FutureBuilder<List<WalletTransactionItem>>(
       future: transactionsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: HyellLoader(size: 100, color: Colors.white),
-          );
+          return Center(child: HyellLoader(size: 100, color: _accentColor));
         }
 
         if (snapshot.hasError) {
@@ -917,16 +932,16 @@ class _ActivityScreenState extends State<ActivityScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.cloud_off_rounded,
-                    color: Colors.white54,
+                    color: _secondaryTextColor,
                     size: 42,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     snapshot.error.toString().replaceFirst('Exception: ', ''),
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white70),
+                    style: TextStyle(color: _primaryTextColor),
                   ),
                   const SizedBox(height: 14),
                   ElevatedButton(
@@ -944,6 +959,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
     );
   }
 
+  // ---------------------------------------------------------
+  // BUILD
+  // ---------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -952,16 +971,19 @@ class _ActivityScreenState extends State<ActivityScreen> {
         backgroundColor: _backgroundColor,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: _primaryTextColor),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
+        title: Text(
           'Activity History',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: _primaryTextColor,
+            fontWeight: FontWeight.bold,
+          ),
         ),
       ),
       body: _isLoadingDynamicUI
-          ? const Center(child: HyellLoader(size: 80, color: Colors.white))
+          ? Center(child: HyellLoader(size: 80, color: _accentColor))
           : _buildBody(),
     );
   }

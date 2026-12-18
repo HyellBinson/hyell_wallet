@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -52,6 +54,14 @@ class WalletService {
       throw Exception('Could not connect to HYELL. Check your connection.');
     } on FormatException {
       throw Exception('The server returned an invalid wallet response.');
+    } on TimeoutException {
+      throw Exception(
+        'Your balance is taking longer to load. Please try again.',
+      );
+    } on SocketException {
+      throw Exception(
+        'Unable to load your balance. Please check your internet connection.',
+      );
     }
   }
 }

@@ -44,6 +44,32 @@ class _AddMoneyScreenState extends State<AddMoneyScreen> {
     }
   }
 
+  String _safePaymentError(Object error) {
+    final message = error.toString().trim().toLowerCase();
+
+    if (message.contains('timeout') || message.contains('timed out')) {
+      return 'The request took too long. Please check your internet connection and try again.';
+    }
+
+    if (message.contains('socketexception') ||
+        message.contains('connection refused') ||
+        message.contains('failed host lookup') ||
+        message.contains('network is unreachable')) {
+      return 'Unable to connect to HYELL. Please check your internet connection and try again.';
+    }
+
+    if (message.contains('insufficient balance')) {
+      return 'Your payment could not be completed. Please try again later.';
+    }
+
+    if (message.contains('already been processed') ||
+        message.contains('already processed')) {
+      return 'This payment has already been processed. Please check your wallet balance.';
+    }
+
+    return 'We could not process your request right now. Please try again. If the problem continues, contact HYELL support.';
+  }
+
   static const Color _green = Color(0xFF00C853);
 
   final List<int> _quickAmounts = [100, 500, 1000, 2000];
@@ -185,7 +211,7 @@ class _AddMoneyScreenState extends State<AddMoneyScreen> {
       if (!mounted) return;
 
       setState(() {
-        _message = e.toString().replaceFirst('Exception: ', '');
+        _message = _safePaymentError(e);
       });
     } finally {
       if (mounted) {

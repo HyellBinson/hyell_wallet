@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../services/transaction_service.dart';
@@ -6,10 +5,7 @@ import '../services/transaction_service.dart';
 class TransactionHistoryTile extends StatelessWidget {
   final WalletTransactionItem transaction;
 
-  const TransactionHistoryTile({
-    super.key,
-    required this.transaction,
-  });
+  const TransactionHistoryTile({super.key, required this.transaction});
 
   String get _description {
     final description = transaction.description.trim();
@@ -57,6 +53,43 @@ class TransactionHistoryTile extends StatelessWidget {
     }
   }
 
+  String get _safeFailureReason {
+    final reason = transaction.failureReason?.trim() ?? '';
+
+    if (reason.isEmpty) return '';
+
+    final normalized = reason.toLowerCase();
+
+    // Product restrictions and unavailable plans.
+    if (normalized.contains('whitelisted customers') ||
+        normalized.contains('plan not available') ||
+        normalized.contains('product is currently not available') ||
+        normalized.contains('data service is temporarily unavailable')) {
+      return 'This data plan is currently unavailable. Please try another plan.';
+    }
+
+    // Provider balance problems.
+    if (normalized.contains('wallet balance is insufficient') ||
+        normalized.contains('insufficient wallet balance') ||
+        normalized.contains('insufficient balance')) {
+      return 'The service could not complete this purchase. Please try again later.';
+    }
+
+    // Never expose raw provider responses or technical errors.
+    if (normalized.contains('smeapi') ||
+        normalized.contains('provider_response') ||
+        normalized.contains('api_response') ||
+        normalized.contains('http error') ||
+        normalized.contains('traceback') ||
+        normalized.contains('"status"') ||
+        normalized.contains('exception')) {
+      return 'Your transaction could not be completed. Please contact HYELL support if you need assistance.';
+    }
+
+    // Avoid exposing unrecognized provider errors.
+    return 'Your transaction could not be completed. Please contact HYELL support if you need assistance.';
+  }
+
   Color _statusColor(ColorScheme colors) {
     switch (_status.toLowerCase()) {
       case 'successful':
@@ -83,8 +116,7 @@ class TransactionHistoryTile extends StatelessWidget {
 
     if (transactionDay == today) {
       dayLabel = 'Today';
-    } else if (transactionDay ==
-        today.subtract(const Duration(days: 1))) {
+    } else if (transactionDay == today.subtract(const Duration(days: 1))) {
       dayLabel = 'Yesterday';
     } else {
       dayLabel =
@@ -117,10 +149,7 @@ class TransactionHistoryTile extends StatelessWidget {
               children: [
                 const Text(
                   'Transaction details',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 20),
                 Center(
@@ -143,32 +172,20 @@ class TransactionHistoryTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 22),
-                _DetailRow(
-                  label: 'Description',
-                  value: _description,
-                ),
+                _DetailRow(label: 'Description', value: _description),
                 if (transaction.recipient?.isNotEmpty == true)
-                  _DetailRow(
-                    label: 'Recipient',
-                    value: transaction.recipient!,
-                  ),
+                  _DetailRow(label: 'Recipient', value: transaction.recipient!),
                 if (transaction.provider?.isNotEmpty == true)
-                  _DetailRow(
-                    label: 'Provider',
-                    value: transaction.provider!,
-                  ),
-                _DetailRow(
-                  label: 'Reference',
-                  value: transaction.reference,
-                ),
+                  _DetailRow(label: 'Provider', value: transaction.provider!),
+                _DetailRow(label: 'Reference', value: transaction.reference),
                 _DetailRow(
                   label: 'Date',
                   value: _formatDate(transaction.createdAt),
                 ),
-                if (transaction.failureReason?.isNotEmpty == true)
+                if (_safeFailureReason.isNotEmpty)
                   _DetailRow(
                     label: 'Failure reason',
-                    value: transaction.failureReason!,
+                    value: _safeFailureReason,
                   ),
               ],
             ),
@@ -294,10 +311,7 @@ class _DetailRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _DetailRow({
-    required this.label,
-    required this.value,
-  });
+  const _DetailRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -312,20 +326,14 @@ class _DetailRow extends StatelessWidget {
             width: 105,
             child: Text(
               label,
-              style: TextStyle(
-                fontSize: 12,
-                color: colors.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             ),
           ),
           Expanded(
             child: Text(
               value,
               textAlign: TextAlign.end,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             ),
           ),
         ],

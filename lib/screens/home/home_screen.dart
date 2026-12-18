@@ -54,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // Automatic balance refresh.
 
   bool _appIsResumed = true;
+  Timer? _balanceRefreshTimer;
 
   // dynmic ui
 
@@ -63,9 +64,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
 
-    _loadInitialData();
+    WidgetsBinding.instance.addObserver(this);
 
-    // Load remote UI without blocking the wallet's initial loading.
+    _loadInitialData();
+    _startBalanceRefreshTimer();
+
+    // Load remote UI without blocking wallet loading.
     _loadDynamicUI();
   }
 
@@ -91,6 +95,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // AUTOMATIC BALANCE REFRESH EVERY 6 SECONDS
   // ---------------------------------------------------------
 
+  void _startBalanceRefreshTimer() {
+    _balanceRefreshTimer?.cancel();
+
+    _balanceRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted || !_appIsResumed || _isFetchingBalance) {
+        return;
+      }
+
+      _loadBalance();
+    });
+  }
+
+  void _stopBalanceRefreshTimer() {
+    _balanceRefreshTimer?.cancel();
+    _balanceRefreshTimer = null;
+  }
+
   // ---------------------------------------------------------
   // APP LIFECYCLE
   // ---------------------------------------------------------
@@ -110,12 +131,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _appIsResumed = true;
 
-      // Refresh all Home data when the app returns.
-      _refreshPage(showLoader: false);
+      // Immediately refresh wallet balance.
+      _loadBalance();
+
+      _startBalanceRefreshTimer();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       _appIsResumed = false;
+
+      _stopBalanceRefreshTimer();
     }
   }
 
@@ -648,6 +673,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopBalanceRefreshTimer();
+
+    WidgetsBinding.instance.removeObserver(this);
+
     super.dispose();
   }
 }
